@@ -152,6 +152,19 @@ Compose passes explicit values to every container.
 | `NEXT_PUBLIC_APP_NAME`           | Web         | `DisasterMap Indonesia`     | Reserved for product metadata                         |
 | `WORKER_HEALTH_PORT`             | Compose     | `3002`                      | Host port only; container listens on 3002             |
 | `HTTP_PORT`                      | Compose     | `8080`                      | Nginx host port                                       |
+| `TEST_REDIS_URL`                 | DB tests    | `redis://127.0.0.1:6379/15` | Isolated test Redis database                          |
+| `INGEST_CACHE_ENABLED`           | Ingestion   | `true`                      | Enables Redis response caching                        |
+| `INGEST_CACHE_TTL_SECONDS`       | Ingestion   | `300`                       | Default cache TTL                                     |
+| `INGEST_HTTP_RETRIES`            | Ingestion   | `3`                         | Retry attempts                                        |
+| `INGEST_HTTP_RETRY_BASE_MS`      | Ingestion   | `500`                       | Exponential backoff base                              |
+| `INGEST_HTTP_TIMEOUT_MS`         | Ingestion   | `30000`                     | Request timeout                                       |
+| `FIRMS_MAP_KEY`                  | Ingestion   | unset                       | Required to enable NASA FIRMS                         |
+| `FIRMS_SOURCE`                   | Ingestion   | `VIIRS_NOAA20_NRT`          | FIRMS source product                                  |
+| `FIRMS_BBOX`                     | Ingestion   | `95,-11,141,6`              | FIRMS bounding box                                    |
+| `BNPB_CKAN_PACKAGE_ID`           | Ingestion   | `data-bencana-indonesia`    | BNPB dataset                                          |
+| `BNPB_CKAN_RESOURCE_ID`          | Ingestion   | documented resource         | BNPB datastore resource                               |
+| `OSM_ENABLED`                    | Ingestion   | `false`                     | Enables public Overpass ingestion                     |
+| `OSM_BBOX`                       | Ingestion   | `94.9,-11.1,141.1,6.2`      | Overpass bounding box                                 |
 
 `NEXT_PUBLIC_*` variables are embedded into client bundles at build time. The
 current page uses them only during server rendering. If a future feature reads
@@ -242,9 +255,10 @@ KEYS disastermap:*
 ```
 
 Redis uses append-only persistence in Compose. Keys written by the API and
-worker are prefixed with `REDIS_KEY_PREFIX`. There is no queue library and no
-job consumer yet. The worker currently owns its process boundary and health
-server only.
+worker are prefixed with `REDIS_KEY_PREFIX`. Redis also caches provider
+responses under the `ingest:http:*` prefix. There is no queue library and no job
+consumer yet. The worker owns its health server and provider health endpoint;
+ingestion currently runs through the CLI.
 
 When adding background jobs:
 
@@ -255,6 +269,39 @@ When adding background jobs:
    on queue connectivity.
 5. Close queue connections during graceful shutdown.
 6. Add a queue depth or lag signal to readiness or metrics before production use.
+
+## Running provider ingestion
+
+Start the data stores first:
+
+```bash
+docker compose up -d postgres redis
+pnpm db:deploy
+```
+
+Then run all configured providers or one provider:
+
+```bash
+pnpm ingest:run
+pnpm ingest:run bmkg
+pnpm ingest:run usgs
+pnpm ingest:health
+```
+
+The CLI prints a JSON summary and exits with code 1 if a run failed. Missing
+configuration is not a failure: NASA FIRMS and OpenStreetMap are reported as
+`unconfigured` and skipped.
+
+Provider health is persisted in Postgres and exposed by the worker:
+
+```bash
+curl http://127.0.0.1:3002/providers
+curl http://127.0.0.1:8080/providers
+```
+
+Ingestion needs the same `DATABASE_URL` and `REDIS_URL` as the worker. See
+`docs/ingestion.md` for retry, cache, rate-limit, dedup, and provider-specific
+behavior, and `docs/providers.md` for the verified external contracts.
 
 ## Adding code
 
@@ -322,12 +369,13 @@ pnpm lint
 pnpm typecheck
 pnpm test
 pnpm build
-docker compose up -d postgres
+docker compose up -d postgres redis
 pnpm test:integration
 ```
 
-`test:integration` creates and migrates the local test database. It is separate
-from the unit suite so `pnpm test` does not require Docker.
+`test:integration` creates and migrates the local PostGIS test database and
+uses Redis database `15`. It is separate from the unit suite so `pnpm test`
+does not require Docker or Redis.
 
 `typecheck` and `test` build the shared packages first because apps resolve
 package output through `dist`. If a check behaves oddly after a package change,
@@ -377,6 +425,7 @@ docker compose ps -a
 curl http://127.0.0.1:8480/health/ready
 curl http://127.0.0.1:8480/api/v1/meta
 curl http://127.0.0.1:8480/healthz
+curl http://127.0.0.1:8480/providers
 curl http://127.0.0.1:8480/nginx-health
 curl http://127.0.0.1:8480/
 ```
@@ -411,10 +460,11 @@ The GitHub Actions workflow has three jobs:
 
 1. `quality` installs with a frozen lockfile and runs lint, typecheck, tests,
    and the full build.
-2. `integration` starts a PostGIS service container and runs the database
-   integration suite against real PostGIS.
+2. `integration` starts PostGIS and Redis service containers and runs the
+   database and ingestion integration suites.
 3. `stack` builds all images, starts Compose with `--wait`, probes the gateway,
-   and tears the stack down. Logs are printed when the probe fails.
+   readiness, and provider health endpoints, and tears the stack down. Logs are
+   printed when the probe fails.
 
 The workflow requires no repository secrets. It runs on pushes to `main`, pull
 requests, and manual dispatch.
@@ -499,6 +549,20 @@ pnpm test:integration
 If the schema is stale from an older branch, drop the test database and rerun
 the suite. Never point `TEST_DATABASE_URL` at a database with real data.
 
+### Ingestion provider fails or is unconfigured
+
+Inspect the persisted run and health state:
+
+```bash
+pnpm ingest:health
+docker compose exec postgres psql -U disastermap -d disastermap \
+  -c "SELECT provider, status, error_message, failed, started_at FROM ingestion_runs ORDER BY started_at DESC LIMIT 5;"
+```
+
+NASA FIRMS is skipped until `FIRMS_MAP_KEY` is set. OpenStreetMap is skipped
+until `OSM_ENABLED=true`. A provider returning HTTP 5xx or invalid schema marks
+the run failed and the provider unhealthy after retries are exhausted.
+
 ### Nginx returns 502
 
 Nginx starts after the API and web are healthy. If a backend was restarted or
@@ -548,11 +612,12 @@ Host tooling:
 - `pnpm install` completed and produced a lockfile.
 - `pnpm lint` passed with Biome.
 - `pnpm typecheck` passed for all code projects.
-- `pnpm test` passed 40 unit tests across config, shared, database, redis, API,
-  and worker.
-- `pnpm test:integration` passed 17 tests against a real PostGIS database,
-  including automatic test database creation, migration application, GiST
-  index checks, and all spatial query cases.
+- `pnpm test` passed 81 unit tests across config, shared, database, ingest,
+  redis, API, and worker.
+- `pnpm test:integration` passed 22 tests against real PostGIS and Redis,
+  including automatic test database creation, migrations, GiST indexes, spatial
+  queries, idempotent ingestion, cross-provider deduplication, Redis cache
+  hits, ingestion logs, and provider health.
 - `pnpm build` produced the Next standalone build and the compiled API, worker,
   and package output.
 
@@ -567,13 +632,25 @@ Runtime:
 - `docker compose up -d --wait` reported every long-running service healthy;
   the one-shot migrate service exited with code 0.
 - Through Nginx: status page `200`, `/api/v1/meta` `200`, `/health/ready` `200`,
-  `/healthz` `200`, and `/nginx-health` `200`.
+  `/healthz` `200`, `/providers` `200`, and `/nginx-health` `200`.
 - Nginx configuration passed `nginx -t`.
 - API and worker containers ran as `production`, UID `1000`; TypeScript was
   absent from the API runtime and `@prisma/client` resolved from the database
   package.
 - Security headers appeared once and Nginx forwarded a request ID.
-- The PostGIS schema contained three GiST indexes after the Compose migration.
+- The PostGIS schema contained five GiST indexes after the Compose migration.
+
+Live ingestion verification:
+
+- BMKG: 16 events inserted on the first run, 16 updated on the second run.
+- BNPB CKAN: 570 province-year statistics inserted on the first run, 570 updated
+  on the second run.
+- GDACS: 6 Indonesia events inserted on the first run, 6 updated on the second
+  run.
+- USGS: 0 events in the configured 24-hour window.
+- NASA FIRMS and OpenStreetMap: skipped as unconfigured.
+- `/providers` reported BMKG, BNPB CKAN, USGS, and GDACS healthy, and FIRMS and
+  OSM unconfigured.
 
 The verification run used host ports 3400, 3401, 3402, and 8480 because ports
 3000 and 3001 were occupied by unrelated processes on the verification machine.

@@ -15,14 +15,14 @@ never call external providers.
 
 The providers do not all publish the same record type:
 
-| Provider | Class | Reason |
-| --- | --- | --- |
-| BMKG | Event | Earthquake bulletins |
-| BNPB CKAN | Statistic | Aggregate disaster counts, no event feed |
-| NASA FIRMS | Event | Satellite fire detections |
-| USGS | Event | Earthquake catalog |
-| GDACS | Event | Multi-hazard disaster alerts |
-| OpenStreetMap | Facility | Emergency facilities |
+| Provider      | Class     | Reason                                   |
+| ------------- | --------- | ---------------------------------------- |
+| BMKG          | Event     | Earthquake bulletins                     |
+| BNPB CKAN     | Statistic | Aggregate disaster counts, no event feed |
+| NASA FIRMS    | Event     | Satellite fire detections                |
+| USGS          | Event     | Earthquake catalog                       |
+| GDACS         | Event     | Multi-hazard disaster alerts             |
+| OpenStreetMap | Facility  | Emergency facilities                     |
 
 The pipeline therefore has three normalisation targets: events, statistics, and
 facilities. Event deduplication applies to the event target.

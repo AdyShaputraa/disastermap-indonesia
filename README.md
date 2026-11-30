@@ -1,24 +1,26 @@
 # DisasterMap Indonesia
 
 Monorepo for the DisasterMap Indonesia platform. It currently provides the
-runtime foundation and the PostGIS database layer: workspace tooling, services,
-Prisma schema and migrations, spatial query services, gateway, environment
-validation, CI, and documentation. HTTP endpoints for disaster features are not
-implemented yet.
+runtime foundation, the PostGIS database layer, and the provider ingestion
+pipeline: workspace tooling, services, Prisma schema and migrations, spatial
+query services, provider adapters, normalization, deduplication, gateway,
+environment validation, CI, and documentation. HTTP endpoints for disaster
+features are not implemented yet.
 
 The current frontend is an operator status page. It reads the API readiness
 endpoint and reports PostgreSQL, PostGIS, and Redis health.
 
 ## Stack
 
-| Layer    | Technology                             | Default host port |
-| -------- | -------------------------------------- | ----------------- |
-| Gateway  | Nginx 1.30                             | 8080              |
-| Frontend | Next.js 16, React 19                   | 3000              |
-| API      | Express 5, Node.js 24                  | 3001              |
-| Worker   | Node.js 24                             | 3002 (health)     |
-| Database | PostgreSQL 17 + PostGIS 3.6 + Prisma 7 | 5432              |
-| Cache    | Redis 8                                | 6379              |
+| Layer     | Technology                                        | Default host port |
+| --------- | ------------------------------------------------- | ----------------- |
+| Gateway   | Nginx 1.30                                        | 8080              |
+| Frontend  | Next.js 16, React 19                              | 3000              |
+| API       | Express 5, Node.js 24                             | 3001              |
+| Worker    | Node.js 24                                        | 3002 (health)     |
+| Database  | PostgreSQL 17 + PostGIS 3.6 + Prisma 7            | 5432              |
+| Cache     | Redis 8                                           | 6379              |
+| Ingestion | BMKG, BNPB CKAN, FIRMS, USGS, GDACS, OSM adapters | none              |
 
 TypeScript is shared across every package. Environment variables are parsed
 with Zod. Docker Compose runs the complete stack; pnpm runs the same apps and
@@ -35,6 +37,7 @@ disastermap/
 ├── packages/
 │   ├── config/              Zod env schemas, env-file loading, validation
 │   ├── database/            Prisma schema, migrations, spatial queries, pg pool
+│   ├── ingest/              Provider adapters, normalization, deduplication
 │   ├── logger/              pino logger factory
 │   ├── redis/               ioredis client and ping check
 │   └── shared/              Health contracts, constants, shared types
@@ -45,6 +48,8 @@ disastermap/
 ├── docs/
 │   ├── architecture.md      Service topology, decisions, operational model
 │   ├── database.md          Spatial schema, migrations, query services
+│   ├── ingestion.md         Provider adapters, pipeline, health, deduplication
+│   ├── providers.md         Verified provider endpoints and response contracts
 │   └── development.md       Daily workflow, conventions, troubleshooting
 ├── compose.yaml
 └── .github/workflows/ci.yml
@@ -67,14 +72,15 @@ The one-shot `migrate` service applies Prisma migrations before the API and
 worker start. `docker compose ps -a` shows it as exited with code 0. Wait for
 every long-running service to report `healthy`, then open:
 
-| URL                                | Purpose                     |
-| ---------------------------------- | --------------------------- |
-| http://localhost:8080              | Status page through Nginx   |
-| http://localhost:8080/api/v1/meta  | API metadata through Nginx  |
-| http://localhost:8080/health/ready | API readiness through Nginx |
-| http://localhost:8080/healthz      | Web liveness through Nginx  |
-| http://localhost:3001/health/ready | API readiness, direct       |
-| http://localhost:3002/health/ready | Worker readiness, direct    |
+| URL                                | Purpose                       |
+| ---------------------------------- | ----------------------------- |
+| http://localhost:8080              | Status page through Nginx     |
+| http://localhost:8080/api/v1/meta  | API metadata through Nginx    |
+| http://localhost:8080/health/ready | API readiness through Nginx   |
+| http://localhost:8080/healthz      | Web liveness through Nginx    |
+| http://localhost:8080/providers    | Provider health through Nginx |
+| http://localhost:3001/health/ready | API readiness, direct         |
+| http://localhost:3002/health/ready | Worker readiness, direct      |
 
 Shut down without deleting data:
 
@@ -122,28 +128,40 @@ pnpm dev:worker
 
 The individual scripts assume `pnpm build:packages` has run at least once.
 
+Run provider ingestion after Postgres and Redis are up:
+
+```bash
+pnpm ingest:run
+pnpm ingest:health
+```
+
+FIRMS needs `FIRMS_MAP_KEY`. OpenStreetMap stays disabled until
+`OSM_ENABLED=true` is set deliberately.
+
 ## Common commands
 
-| Command                 | Purpose                                               |
-| ----------------------- | ----------------------------------------------------- |
-| `pnpm dev`              | Build packages, then run all dev servers in parallel  |
-| `pnpm build`            | Build every package and app in dependency order       |
-| `pnpm typecheck`        | Build packages, then typecheck every workspace        |
-| `pnpm test`             | Build packages, then run unit tests                   |
-| `pnpm test:integration` | Run PostGIS integration tests against a real database |
-| `pnpm db:deploy`        | Apply pending Prisma migrations                       |
-| `pnpm db:migrate`       | Create or apply a development migration               |
-| `pnpm db:status`        | Show migration status                                 |
-| `pnpm db:studio`        | Open Prisma Studio                                    |
-| `pnpm lint`             | Biome lint and format check                           |
-| `pnpm lint:fix`         | Apply safe Biome fixes                                |
-| `pnpm format`           | Format files with Biome                               |
-| `pnpm clean`            | Remove workspace build output                         |
-| `pnpm infra:up`         | Start only Postgres and Redis                         |
-| `pnpm db:psql`          | Open psql in the Postgres container                   |
-| `pnpm redis:cli`        | Open redis-cli in the Redis container                 |
-| `pnpm docker:up`        | Rebuild and start the full stack                      |
-| `pnpm docker:logs`      | Follow logs from all containers                       |
+| Command                 | Purpose                                              |
+| ----------------------- | ---------------------------------------------------- |
+| `pnpm dev`              | Build packages, then run all dev servers in parallel |
+| `pnpm build`            | Build every package and app in dependency order      |
+| `pnpm typecheck`        | Build packages, then typecheck every workspace       |
+| `pnpm test`             | Build packages, then run unit tests                  |
+| `pnpm test:integration` | Run PostGIS and Redis integration tests              |
+| `pnpm ingest:run`       | Run all configured provider adapters                 |
+| `pnpm ingest:health`    | Print persisted provider health                      |
+| `pnpm db:deploy`        | Apply pending Prisma migrations                      |
+| `pnpm db:migrate`       | Create or apply a development migration              |
+| `pnpm db:status`        | Show migration status                                |
+| `pnpm db:studio`        | Open Prisma Studio                                   |
+| `pnpm lint`             | Biome lint and format check                          |
+| `pnpm lint:fix`         | Apply safe Biome fixes                               |
+| `pnpm format`           | Format files with Biome                              |
+| `pnpm clean`            | Remove workspace build output                        |
+| `pnpm infra:up`         | Start only Postgres and Redis                        |
+| `pnpm db:psql`          | Open psql in the Postgres container                  |
+| `pnpm redis:cli`        | Open redis-cli in the Redis container                |
+| `pnpm docker:up`        | Rebuild and start the full stack                     |
+| `pnpm docker:logs`      | Follow logs from all containers                      |
 
 ## Configuration
 
@@ -195,17 +213,37 @@ All values are parameterized, and results are returned as typed GeoJSON feature
 collections. See [Database and spatial layer](docs/database.md) for schema
 details, commands, query examples, and integration test setup.
 
+## Provider ingestion
+
+Six adapters feed a shared normalization pipeline:
+
+- BMKG earthquake bulletins;
+- BNPB CKAN aggregate statistics;
+- NASA FIRMS wildfire detections;
+- USGS earthquakes;
+- GDACS multi-hazard alerts;
+- OpenStreetMap emergency facilities.
+
+The pipeline provides schema validation, Redis response caching, retry with
+exponential backoff, per-provider rate limiting, idempotent upserts, event
+deduplication, ingestion run logs, and persisted provider health. No provider
+response is invented; the verified contracts are in
+[Provider verification](docs/providers.md).
+
+See [Provider ingestion](docs/ingestion.md) for architecture, commands, and
+operational limits.
+
 ## CI
 
 `.github/workflows/ci.yml` runs three jobs:
 
 1. **Quality:** installs with a frozen lockfile, then runs lint, typecheck,
    tests, and a full workspace build.
-2. **Integration:** starts a PostGIS service container, applies migrations, and
-   runs the database integration suite against real PostGIS.
+2. **Integration:** starts PostGIS and Redis service containers, applies
+   migrations, and runs the database and ingestion integration suites.
 3. **Stack:** builds all Docker images, starts the Compose stack with
-   `--wait`, probes the gateway and readiness endpoints, prints logs on
-   failure, and always tears the stack down.
+   `--wait`, probes the gateway, readiness, and provider health endpoints,
+   prints logs on failure, and always tears the stack down.
 
 No secrets are required. The workflow runs on pushes to `main`, pull requests,
 and manual dispatch.
@@ -213,17 +251,20 @@ and manual dispatch.
 ## Scope
 
 Implemented: workspace, services, shared packages, PostGIS schema and
-migrations, GeoJSON serializers, spatial query services, gateway, environment
-validation, health checks, logging, CI, and docs.
+migrations, GeoJSON serializers, spatial query services, provider adapters,
+normalization, deduplication, Redis caching, ingestion logs, provider health,
+gateway, environment validation, health checks, logging, CI, and docs.
 
-Not implemented: HTTP endpoints for spatial queries, data ingestion, write
-services, authentication, map rendering, job consumers, and disaster product
-features. The status page is a diagnostic surface for this scaffold, not a
-final product design. It documents the scope instead of presenting placeholder
-product content.
+Not implemented: scheduled ingestion, HTTP endpoints for spatial queries,
+write services, authentication, map rendering, job consumers, and disaster
+product features. The status page is a diagnostic surface for this scaffold,
+not a final product design. It documents the scope instead of presenting
+placeholder product content.
 
 ## Documentation
 
 - [Architecture](docs/architecture.md)
 - [Database and spatial layer](docs/database.md)
+- [Provider ingestion](docs/ingestion.md)
+- [Provider verification](docs/providers.md)
 - [Development workflow](docs/development.md)

@@ -35,14 +35,18 @@ flowchart LR
   nginx -->|"/"| web["Next.js web\n:3000"]
   nginx -->|"/api/*"| api["Express API\n:3001"]
   nginx -->|"/health/*"| api
+  nginx -->|"/providers"| worker["Worker\n:3002 health"]
 
   web -->|"server-side readiness fetch"| api
 
   migrate["Prisma migrate\none-shot"] --> postgres[("PostgreSQL 17\n+ PostGIS 3.6")]
   api --> postgres
   api --> redis[("Redis 8")]
-  worker["Worker\n:3002 health"] --> postgres
+  worker --> postgres
   worker --> redis
+  ingest["Ingestion CLI\nprovider adapters"] --> postgres
+  ingest --> redis
+  ingest --> external["External providers"]
 ```
 
 All services share the Compose network `disastermap`. Only Nginx, the web
@@ -57,7 +61,7 @@ name.
 | `nginx`    | Browser entry point, routing, gateway headers, request IDs | nginx 1.30           | 80             | 8080      |
 | `web`      | Server-rendered operator status page                       | Next.js 16, React 19 | 3000           | 3000      |
 | `api`      | HTTP API, readiness aggregation, request logging           | Express 5, Node 24   | 3001           | 3001      |
-| `worker`   | Long-running process boundary and health server            | Node 24              | 3002           | 3002      |
+| `worker`   | Health server and persisted provider health                | Node 24              | 3002           | 3002      |
 | `migrate`  | One-shot Prisma migration runner                           | Node 24, Prisma 7    | none           | none      |
 | `postgres` | Relational store with PostGIS                              | PostgreSQL 17        | 5432           | 5432      |
 | `redis`    | Cache and future job backend                               | Redis 8              | 6379           | 6379      |
@@ -78,6 +82,12 @@ that host-side port changes cannot make a container listen on the wrong port.
 @disastermap/logger
   ├── @disastermap/api
   └── @disastermap/worker
+
+@disastermap/ingest
+  ├── @disastermap/config
+  ├── @disastermap/database
+  ├── @disastermap/logger
+  └── @disastermap/redis
 
 @disastermap/config
   ├── @disastermap/api
@@ -141,13 +151,14 @@ can supply one, which is useful for local debugging.
 
 ### Nginx routing
 
-| Location        | Upstream   | Notes                                 |
-| --------------- | ---------- | ------------------------------------- |
-| `/nginx-health` | none       | Local 200 response                    |
-| `/api/`         | `api:3001` | Preserves the full path               |
-| `/health/`      | `api:3001` | Readiness and liveness                |
-| `= /health`     | `api:3001` | Readiness alias                       |
-| `/`             | `web:3000` | Includes `/healthz` and static assets |
+| Location        | Upstream      | Notes                                 |
+| --------------- | ------------- | ------------------------------------- |
+| `/nginx-health` | none          | Local 200 response                    |
+| `/api/`         | `api:3001`    | Preserves the full path               |
+| `/health/`      | `api:3001`    | Readiness and liveness                |
+| `= /health`     | `api:3001`    | Readiness alias                       |
+| `= /providers`  | `worker:3002` | Persisted provider health             |
+| `/`             | `web:3000`    | Includes `/healthz` and static assets |
 
 Nginx uses `resolver 127.0.0.11` and variables in `proxy_pass`. Service names
 are resolved at request time, so restarting or replacing a container does not
@@ -273,10 +284,23 @@ Do not rely on `docker-entrypoint-initdb.d` for schema changes; it will not
 rerun on an existing volume. Add new migrations under
 `packages/database/prisma/migrations` and apply them through Prisma.
 
-Redis runs with append-only persistence and a periodic snapshot. There is no
-password or TLS in local Compose. Both Postgres and Redis are published to the
-host for developer convenience. Remove those port mappings before exposing the
-stack outside a development machine.
+Ingestion adds normalized event and provider-operations tables:
+
+- `ingested_events` stores canonical events with a unique dedup key and a GiST
+  index on geometry;
+- `event_sources` stores provider records, raw payloads, and source URLs, unique
+  by provider and external ID;
+- `ingestion_runs` stores per-run status, counts, errors, and metadata;
+- `provider_health` stores the latest health, latency, and failure state;
+- `disaster_statistics` stores BNPB CKAN aggregate counts;
+- `facilities` gains source, source ID, raw payload, and last-sync columns for
+  OSM idempotency.
+
+A second provider run updates existing rows. Cross-provider duplicates share
+one canonical event through the dedup key.
+
+Redis serves the ingestion response cache. Provider responses are cached by
+method, URL, body, and provider prefix. Redis remains the future job backend.
 
 Redis runs with append-only persistence and a periodic snapshot. There is no
 password or TLS in local Compose. Both Postgres and Redis are published to the
@@ -350,24 +374,30 @@ to be wired to an uptime monitor or orchestrator probe.
 
 ## Design decisions
 
-| Decision                                   | Reason                                                               |
-| ------------------------------------------ | -------------------------------------------------------------------- |
-| pnpm workspace with compiled packages      | One lockfile, explicit build order, no deep imports between apps     |
-| Node ESM with `NodeNext` resolution        | Matches the Node 24 runtime and keeps relative imports explicit      |
-| Zod schemas in a shared package            | One definition for validation, defaults, and inferred types          |
-| Split config subpaths for the web app      | Avoids bundling filesystem and dotenv code into Next                 |
-| Shared health contract                     | API, worker, and web agree on the payload without duplication        |
-| Nginx as the only browser entry            | Same-origin web and API, simpler CORS, one place for gateway headers |
-| Readiness checks in parallel with timeouts | Bounded probe latency and useful failure detail                      |
-| Prisma for schema and migrations           | Typed schema, migration history, and deterministic deployment        |
-| `pg` and `Prisma.sql` for spatial queries  | Parameterized PostGIS SQL with explicit control over geometry        |
-| Geography for facility points              | Radius and nearest results in meters without manual projection       |
-| One-shot migration service                 | Schema changes complete before API and worker start                  |
-| Database subpath exports                   | Prisma runtime stays out of processes that only need health checks   |
-| Filtered production installs in images     | Smaller images without changing local install semantics              |
-| Next standalone output                     | Small self-contained web runtime image                               |
-| Biome for lint and format                  | One fast tool with one configuration; no ESLint/Prettier split       |
-| Vitest for tests                           | Fast TypeScript tests with no extra transform setup                  |
+| Decision                                   | Reason                                                                 |
+| ------------------------------------------ | ---------------------------------------------------------------------- |
+| pnpm workspace with compiled packages      | One lockfile, explicit build order, no deep imports between apps       |
+| Node ESM with `NodeNext` resolution        | Matches the Node 24 runtime and keeps relative imports explicit        |
+| Zod schemas in a shared package            | One definition for validation, defaults, and inferred types            |
+| Split config subpaths for the web app      | Avoids bundling filesystem and dotenv code into Next                   |
+| Shared health contract                     | API, worker, and web agree on the payload without duplication          |
+| Nginx as the only browser entry            | Same-origin web and API, simpler CORS, one place for gateway headers   |
+| Readiness checks in parallel with timeouts | Bounded probe latency and useful failure detail                        |
+| Prisma for schema and migrations           | Typed schema, migration history, and deterministic deployment          |
+| `pg` and `Prisma.sql` for spatial queries  | Parameterized PostGIS SQL with explicit control over geometry          |
+| Geography for facility points              | Radius and nearest results in meters without manual projection         |
+| One-shot migration service                 | Schema changes complete before API and worker start                    |
+| Database subpath exports                   | Prisma runtime stays out of processes that only need health checks     |
+| Provider adapters behind one interface     | Each source owns its auth, schema, and mapping; pipeline stays uniform |
+| Redis response cache                       | Reuses provider responses and protects rate-limited endpoints          |
+| Retry with exponential backoff             | Transient provider and network failures recover without manual runs    |
+| Per-provider rate limiter                  | Respects documented provider limits and public-server policies         |
+| Unique source and dedup keys               | Re-runs are idempotent and cross-provider duplicates merge             |
+| Persisted ingestion runs and health        | Operators can see failures and staleness without reading logs          |
+| Filtered production installs in images     | Smaller images without changing local install semantics                |
+| Next standalone output                     | Small self-contained web runtime image                                 |
+| Biome for lint and format                  | One fast tool with one configuration; no ESLint/Prettier split         |
+| Vitest for tests                           | Fast TypeScript tests with no extra transform setup                    |
 
 ## Next architectural steps
 
@@ -376,10 +406,11 @@ Before adding product-facing features:
 1. Wire the spatial query services into versioned API routes with authorization.
 2. Add write services and validation for facilities, administrative areas, and
    risk zones.
-3. Add a data ingestion and import pipeline with provenance tracking.
+3. Add a scheduler or queue for periodic provider ingestion, then expose a
+   provider health view in the operator UI.
 4. Add authentication and a browser-safe session model.
 5. Add queue consumers to the worker, likely BullMQ on the existing Redis
    connection, with separate queue names per job family.
-6. Add structured health and metrics coverage for queue lag and worker
-   throughput.
+6. Add structured health and metrics coverage for queue lag, ingestion lag, and
+   worker throughput.
 7. Add TLS and secret management before any non-local deployment.
