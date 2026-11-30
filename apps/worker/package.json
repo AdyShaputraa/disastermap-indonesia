@@ -15,6 +15,7 @@
   "dependencies": {
     "@disastermap/config": "workspace:*",
     "@disastermap/database": "workspace:*",
+    "@disastermap/ingest": "workspace:*",
     "@disastermap/logger": "workspace:*",
     "@disastermap/redis": "workspace:*",
     "@disastermap/shared": "workspace:*"

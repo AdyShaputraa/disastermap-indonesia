@@ -19,6 +19,7 @@ export interface WorkerHealthServerOptions {
   version: string;
   startedAt: number;
   checks: WorkerChecks;
+  getProviderHealth?: () => Promise<unknown>;
   onError?: (error: Error) => void;
 }
 
@@ -84,6 +85,19 @@ async function handleRequest(
   if (path === HEALTH_PATHS.ready) {
     const report = await readiness(options);
     sendJson(response, healthHttpStatus(report), report);
+    return;
+  }
+
+  if (path === '/providers') {
+    if (!options.getProviderHealth) {
+      sendJson(response, 404, {
+        error: { code: 'not_found', message: 'Provider health is not configured' },
+      });
+      return;
+    }
+
+    const providers = await options.getProviderHealth();
+    sendJson(response, 200, { providers });
     return;
   }
 

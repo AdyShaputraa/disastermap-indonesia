@@ -10,12 +10,14 @@ async function call(
   checks: WorkerChecks,
   path: string,
   init?: RequestInit,
+  getProviderHealth?: () => Promise<unknown>,
 ): Promise<{ status: number; body: Record<string, unknown>; headers: Headers }> {
   const server = createWorkerHealthServer({
     service: 'disastermap-worker',
     version: '0.1.0',
     startedAt: Date.now() - 3000,
     checks,
+    ...(getProviderHealth ? { getProviderHealth } : {}),
   });
 
   await new Promise<void>((resolve, reject) => {
@@ -65,6 +67,26 @@ describe('worker health server', () => {
 
     expect(response.status).toBe(503);
     expect(response.body.status).toBe('degraded');
+  });
+
+  it('reports provider health', async () => {
+    const response = await call(
+      healthy,
+      '/providers',
+      undefined,
+      async () => [{ provider: 'bmkg', status: 'healthy' }],
+    );
+
+    expect(response.status).toBe(200);
+    expect(response.body).toEqual({
+      providers: [{ provider: 'bmkg', status: 'healthy' }],
+    });
+  });
+
+  it('returns 404 for provider health when not configured', async () => {
+    const response = await call(healthy, '/providers');
+
+    expect(response.status).toBe(404);
   });
 
   it('returns 404 for unknown paths', async () => {

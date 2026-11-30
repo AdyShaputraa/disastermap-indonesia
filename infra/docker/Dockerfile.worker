@@ -13,6 +13,7 @@ COPY apps/web/package.json ./apps/web/package.json
 COPY apps/worker/package.json ./apps/worker/package.json
 COPY packages/config/package.json ./packages/config/package.json
 COPY packages/database/package.json ./packages/database/package.json
+COPY packages/ingest/package.json ./packages/ingest/package.json
 COPY packages/logger/package.json ./packages/logger/package.json
 COPY packages/redis/package.json ./packages/redis/package.json
 COPY packages/shared/package.json ./packages/shared/package.json
@@ -40,6 +41,7 @@ COPY --from=build --chown=node:node /repo/packages/shared/dist ./packages/shared
 COPY --from=build --chown=node:node /repo/packages/config/dist ./packages/config/dist
 COPY --from=build --chown=node:node /repo/packages/logger/dist ./packages/logger/dist
 COPY --from=build --chown=node:node /repo/packages/database/dist ./packages/database/dist
+COPY --from=build --chown=node:node /repo/packages/ingest/dist ./packages/ingest/dist
 COPY --from=build --chown=node:node /repo/packages/redis/dist ./packages/redis/dist
 
 USER node

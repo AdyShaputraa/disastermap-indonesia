@@ -5,6 +5,11 @@ import {
   closeDatabase,
   createDatabasePool,
 } from '@disastermap/database';
+import {
+  closePrismaClient,
+  createPrismaClient,
+} from '@disastermap/database/prisma';
+import { ProviderHealthService } from '@disastermap/ingest';
 import { createLogger } from '@disastermap/logger';
 import { checkRedis, closeRedis, createRedisClient } from '@disastermap/redis';
 import { SERVICE_NAMES } from '@disastermap/shared';
@@ -33,6 +38,9 @@ const redis = createRedisClient({
   onError: (error) => logger.error({ err: error }, 'redis client error'),
 });
 
+const prisma = createPrismaClient(pool);
+const providerHealth = new ProviderHealthService(prisma);
+
 const server = createWorkerHealthServer({
   service: SERVICE_NAMES.worker,
   version: env.SERVICE_VERSION,
@@ -42,6 +50,7 @@ const server = createWorkerHealthServer({
     postgis: (timeoutMs) => checkPostgis(pool, timeoutMs ?? env.HEALTHCHECK_TIMEOUT_MS),
     redis: (timeoutMs) => checkRedis(redis, timeoutMs ?? env.HEALTHCHECK_TIMEOUT_MS),
   },
+  getProviderHealth: () => providerHealth.list(),
   onError: (error) => logger.error({ err: error }, 'worker health server error'),
 });
 
@@ -79,7 +88,11 @@ async function shutdown(signal: NodeJS.Signals): Promise<void> {
       logger.error({ err: error }, 'worker health server failed to close');
     }
 
-    await Promise.allSettled([closeDatabase(pool), closeRedis(redis)]);
+    await Promise.allSettled([
+      closePrismaClient(prisma),
+      closeRedis(redis),
+      closeDatabase(pool),
+    ]);
     logger.info('worker stopped');
     clearTimeout(forceExit);
     process.exit(error ? 1 : 0);

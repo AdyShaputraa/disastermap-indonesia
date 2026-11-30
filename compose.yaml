@@ -176,6 +176,8 @@ services:
         condition: service_healthy
       web:
         condition: service_healthy
+      worker:
+        condition: service_healthy
     healthcheck:
       test: ["CMD-SHELL", "wget -q -O - http://127.0.0.1/nginx-health >/dev/null || exit 1"]
       interval: 10s
