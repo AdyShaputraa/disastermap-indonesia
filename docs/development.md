@@ -6,12 +6,12 @@ the container stack.
 
 ## Prerequisites
 
-| Tool    | Version            | Notes                                              |
-| ------- | ------------------ | -------------------------------------------------- |
-| Node.js | 24.x               | `.nvmrc` contains `24`                             |
-| pnpm    | 10.28.0            | Pinned with `packageManager`                       |
-| Docker  | 27 or newer        | Compose v2 required                                |
-| Git     | any recent version | The repository is not initialized by this scaffold |
+| Tool    | Version            | Notes                               |
+| ------- | ------------------ | ----------------------------------- |
+| Node.js | 24.x               | `.nvmrc` contains `24`              |
+| pnpm    | 10.28.0            | Pinned with `packageManager`        |
+| Docker  | 27 or newer        | Compose v2 required                 |
+| Git     | any recent version | Required to clone, commit, and push |
 
 Enable the pinned package manager with Corepack if needed:
 
