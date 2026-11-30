@@ -2,16 +2,15 @@ import type { MultiPolygon } from 'geojson';
 import type { Pool } from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { TEST_DATABASE_URL } from '../../test/database-url.js';
+import { closeDatabase, createDatabasePool } from '../index.js';
+import { closePrismaClient, createPrismaClient, type PrismaClient } from '../prisma.js';
 import {
   type AdministrativeLevel,
-  closeDatabase,
-  createDatabasePool,
   type FacilityStatus,
   type FacilityType,
   type RiskHazard,
   type RiskSeverity,
-} from '../index.js';
-import { closePrismaClient, createPrismaClient, type PrismaClient } from '../prisma.js';
+} from './domain.js';
 import { SpatialQueryService } from './query-service.js';
 
 const MONAS = { lng: 106.8272, lat: -6.1754 };
