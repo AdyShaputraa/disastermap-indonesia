@@ -5,6 +5,7 @@ node_modules/
 # Build output
 dist/
 .next/
+packages/database/src/generated/
 out/
 *.tsbuildinfo
 
