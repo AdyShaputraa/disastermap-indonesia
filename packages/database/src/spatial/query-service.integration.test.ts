@@ -4,12 +4,12 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { TEST_DATABASE_URL } from '../../test/database-url.js';
 import { closeDatabase, createDatabasePool } from '../index.js';
 import { closePrismaClient, createPrismaClient, type PrismaClient } from '../prisma.js';
-import {
-  type AdministrativeLevel,
-  type FacilityStatus,
-  type FacilityType,
-  type RiskHazard,
-  type RiskSeverity,
+import type {
+  AdministrativeLevel,
+  FacilityStatus,
+  FacilityType,
+  RiskHazard,
+  RiskSeverity,
 } from './domain.js';
 import { SpatialQueryService } from './query-service.js';
 
