@@ -9,3 +9,106 @@ generator client {
 datasource db {
   provider = "postgresql"
 }
+
+enum AdministrativeLevel {
+  PROVINCE @map("province")
+  REGENCY  @map("regency")
+  DISTRICT @map("district")
+  VILLAGE  @map("village")
+
+  @@map("administrative_level")
+}
+
+enum FacilityType {
+  HOSPITAL         @map("hospital")
+  CLINIC           @map("clinic")
+  SHELTER          @map("shelter")
+  EVACUATION_POINT @map("evacuation_point")
+  FIRE_STATION     @map("fire_station")
+  WAREHOUSE        @map("warehouse")
+
+  @@map("facility_type")
+}
+
+enum FacilityStatus {
+  ACTIVE   @map("active")
+  INACTIVE @map("inactive")
+  PLANNED  @map("planned")
+
+  @@map("facility_status")
+}
+
+enum RiskHazard {
+  FLOOD              @map("flood")
+  EARTHQUAKE         @map("earthquake")
+  TSUNAMI            @map("tsunami")
+  LANDSLIDE          @map("landslide")
+  VOLCANIC_ERUPTION  @map("volcanic_eruption")
+  WILDFIRE           @map("wildfire")
+  DROUGHT            @map("drought")
+
+  @@map("risk_hazard")
+}
+
+enum RiskSeverity {
+  LOW      @map("low")
+  MODERATE @map("moderate")
+  HIGH     @map("high")
+  CRITICAL @map("critical")
+
+  @@map("risk_severity")
+}
+
+model AdministrativeArea {
+  id         String              @id @default(uuid()) @db.Uuid
+  code       String              @unique @db.VarChar(32)
+  name       String              @db.VarChar(160)
+  level      AdministrativeLevel
+  parentCode String?             @map("parent_code") @db.VarChar(32)
+  boundary   Unsupported("geometry(MultiPolygon,4326)")
+  createdAt  DateTime            @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt  DateTime            @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@index([level], map: "administrative_areas_level_idx")
+  @@index([parentCode], map: "administrative_areas_parent_code_idx")
+  @@index([boundary], type: Gist, map: "administrative_areas_boundary_gist")
+  @@map("administrative_areas")
+}
+
+model Facility {
+  id        String         @id @default(uuid()) @db.Uuid
+  code      String         @unique @db.VarChar(64)
+  name      String         @db.VarChar(200)
+  type      FacilityType
+  status    FacilityStatus @default(ACTIVE)
+  address   String?        @db.Text
+  capacity  Int?
+  location  Unsupported("geography(Point,4326)")
+  createdAt DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime       @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@index([type], map: "facilities_type_idx")
+  @@index([status], map: "facilities_status_idx")
+  @@index([location], type: Gist, map: "facilities_location_gist")
+  @@map("facilities")
+}
+
+model RiskZone {
+  id        String       @id @default(uuid()) @db.Uuid
+  code      String       @unique @db.VarChar(64)
+  name      String       @db.VarChar(200)
+  hazard    RiskHazard
+  severity  RiskSeverity
+  source    String?      @db.VarChar(200)
+  validFrom DateTime?    @map("valid_from") @db.Timestamptz(3)
+  validTo   DateTime?    @map("valid_to") @db.Timestamptz(3)
+  boundary  Unsupported("geometry(MultiPolygon,4326)")
+  createdAt DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime     @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@index([hazard], map: "risk_zones_hazard_idx")
+  @@index([severity], map: "risk_zones_severity_idx")
+  @@index([validFrom, validTo], map: "risk_zones_validity_idx")
+  @@index([boundary], type: Gist, map: "risk_zones_boundary_gist")
+  @@map("risk_zones")
+}
