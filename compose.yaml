@@ -45,6 +45,20 @@ services:
       start_period: 5s
     logging: *default-logging
 
+  migrate:
+    image: disastermap/migrate:local
+    build:
+      context: .
+      dockerfile: infra/docker/Dockerfile.migrate
+    restart: "no"
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-disastermap}:${POSTGRES_PASSWORD:-disastermap}@postgres:5432/${POSTGRES_DB:-disastermap}
+      PRISMA_HIDE_UPDATE_MESSAGE: "1"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    logging: *default-logging
+
   api:
     image: disastermap/api:local
     build:
@@ -73,6 +87,8 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
     healthcheck:
       test: ["CMD-SHELL", "wget -q -O - http://127.0.0.1:3001/health/ready >/dev/null || exit 1"]
       interval: 10s
@@ -107,6 +123,8 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
     healthcheck:
       test: ["CMD-SHELL", "wget -q -O - http://127.0.0.1:3002/health/ready >/dev/null || exit 1"]
       interval: 10s

@@ -1,0 +1,27 @@
+# syntax=docker/dockerfile:1.7
+
+FROM node:24-alpine AS base
+ENV PNPM_HOME="/pnpm"
+ENV PATH="$PNPM_HOME:$PATH"
+RUN corepack enable && corepack prepare pnpm@10.28.0 --activate
+WORKDIR /repo
+
+FROM base AS deps
+COPY pnpm-lock.yaml pnpm-workspace.yaml package.json .npmrc ./
+COPY apps/api/package.json ./apps/api/package.json
+COPY apps/web/package.json ./apps/web/package.json
+COPY apps/worker/package.json ./apps/worker/package.json
+COPY packages/config/package.json ./packages/config/package.json
+COPY packages/database/package.json ./packages/database/package.json
+COPY packages/logger/package.json ./packages/logger/package.json
+COPY packages/redis/package.json ./packages/redis/package.json
+COPY packages/shared/package.json ./packages/shared/package.json
+RUN --mount=type=cache,id=pnpm-store,target=/pnpm/store \
+    pnpm install --frozen-lockfile --filter @disastermap/database...
+
+FROM deps AS runtime
+COPY packages/database/prisma ./packages/database/prisma
+COPY packages/database/prisma.config.ts ./packages/database/prisma.config.ts
+WORKDIR /repo/packages/database
+ENV PRISMA_HIDE_UPDATE_MESSAGE=1
+CMD ["pnpm", "exec", "prisma", "migrate", "deploy"]
