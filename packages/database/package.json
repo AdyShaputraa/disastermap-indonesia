@@ -20,6 +20,7 @@
     "dev": "prisma generate && tsc -w -p tsconfig.build.json --preserveWatchOutput",
     "typecheck": "prisma generate && tsc -p tsconfig.json --noEmit",
     "test": "vitest run",
+    "test:integration": "prisma generate && vitest run --config vitest.integration.config.ts",
     "db:generate": "prisma generate",
     "db:migrate": "prisma migrate dev",
     "db:deploy": "prisma migrate deploy",

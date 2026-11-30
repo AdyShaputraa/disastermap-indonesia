@@ -21,6 +21,7 @@
     "lint:fix": "biome check --write .",
     "format": "biome format --write .",
     "test": "pnpm run build:packages && pnpm -r test",
+    "test:integration": "pnpm run build:packages && pnpm --filter @disastermap/database test:integration",
     "clean": "pnpm -r clean",
     "infra:up": "docker compose up -d postgres redis",
     "infra:down": "docker compose down",
