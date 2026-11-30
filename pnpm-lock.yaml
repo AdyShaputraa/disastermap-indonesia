@@ -157,6 +157,34 @@ importers:
         specifier: 7.10.1
         version: 7.10.1(@types/node@24.19.4)(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(typescript@5.9.3)
 
+  packages/ingest:
+    dependencies:
+      '@disastermap/config':
+        specifier: workspace:*
+        version: link:../config
+      '@disastermap/database':
+        specifier: workspace:*
+        version: link:../database
+      '@disastermap/logger':
+        specifier: workspace:*
+        version: link:../logger
+      '@disastermap/redis':
+        specifier: workspace:*
+        version: link:../redis
+      '@types/geojson':
+        specifier: ^7946.0.16
+        version: 7946.0.16
+      csv-parse:
+        specifier: ^7.0.3
+        version: 7.0.3
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
+    devDependencies:
+      tsx:
+        specifier: ^4.23.15
+        version: 4.23.15
+
   packages/logger:
     dependencies:
       pino:
@@ -1157,6 +1185,9 @@ packages:
 
   csstype@3.2.4:
     resolution: {integrity: sha512-PoKaoPzQapnEoqUSnHx1u6W6ku8CVEgKsnpmmzU3m1nwkidpPBQ8V/Zq2+bWNrsOKoKLwTGdbx6xF7BXP1zLVQ==}
+
+  csv-parse@7.0.3:
+    resolution: {integrity: sha512-YFd3QM/yo17vH91L1IOZuvl09zM0zEEtdfTcOCKWcMdM++MNaQSyp09slXyFCLaPXvHstQFx/xC8myiFHSMUvw==}
 
   d3-array@3.2.1:
     resolution: {integrity: sha512-gUY/qeHq/yNqqoCKNq4vtpFLdoCdvyNpWoC/KNjhGbhDuQpAM9sIQQKkXSNpXa9h5KySs/gzm7R88WkUutgwWQ==}
@@ -3031,6 +3062,8 @@ snapshots:
       which: 2.0.2
 
   csstype@3.2.4: {}
+
+  csv-parse@7.0.3: {}
 
   d3-array@3.2.1:
     dependencies:

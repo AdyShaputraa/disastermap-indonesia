@@ -1,6 +1,15 @@
 import { PrismaPg } from '@prisma/adapter-pg';
 import type { Pool } from 'pg';
-import { PrismaClient } from './generated/prisma/client.js';
+import { Prisma, PrismaClient } from './generated/prisma/client.js';
+
+export { Prisma };
+export type {
+  EventSeverity,
+  HazardType,
+  IngestionStatus,
+  ProviderHealthStatus,
+  SourceProvider,
+} from './generated/prisma/enums.js';
 
 export function createPrismaClient(pool: Pool): PrismaClient {
   return new PrismaClient({
