@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { InMemoryCache, CachedHttpClient, createHttpClientStack } from './cache.js';
+import { CachedHttpClient, createHttpClientStack, InMemoryCache } from './cache.js';
 import type { HttpClient, HttpResponse } from './http.js';
 import { RateLimiter, RetryingHttpClient } from './retry.js';
 

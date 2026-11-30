@@ -2,7 +2,6 @@ import { PrismaPg } from '@prisma/adapter-pg';
 import type { Pool } from 'pg';
 import { Prisma, PrismaClient } from './generated/prisma/client.js';
 
-export { Prisma };
 export type {
   EventSeverity,
   HazardType,
@@ -10,6 +9,7 @@ export type {
   ProviderHealthStatus,
   SourceProvider,
 } from './generated/prisma/enums.js';
+export { Prisma };
 
 export function createPrismaClient(pool: Pool): PrismaClient {
   return new PrismaClient({

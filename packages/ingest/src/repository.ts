@@ -1,9 +1,9 @@
 import {
-  Prisma,
   type IngestionStatus as DbIngestionStatus,
-  type PrismaClient,
   type ProviderHealthStatus as DbProviderHealthStatus,
   type SourceProvider as DbSourceProvider,
+  Prisma,
+  type PrismaClient,
 } from '@disastermap/database/prisma';
 import { buildEventDedupKey } from './dedup.js';
 import type {
@@ -280,9 +280,7 @@ export class IngestionRepository {
         skipped: input.counts.skipped,
         failed: input.counts.failed,
         errorMessage: input.errorMessage ?? null,
-        ...(input.metadata
-          ? { metadata: input.metadata as Prisma.InputJsonValue }
-          : {}),
+        ...(input.metadata ? { metadata: input.metadata as Prisma.InputJsonValue } : {}),
       },
     });
   }
@@ -346,8 +344,8 @@ export class IngestionRepository {
         provider,
         status,
         checkedAt: row.checkedAt.toISOString(),
-      lastSuccessAt: row.lastSuccessAt?.toISOString() ?? null,
-      lastFailureAt: row.lastFailureAt?.toISOString() ?? null,
+        lastSuccessAt: row.lastSuccessAt?.toISOString() ?? null,
+        lastFailureAt: row.lastFailureAt?.toISOString() ?? null,
         lastError: row.lastError,
         consecutiveFailures: row.consecutiveFailures,
         latencyMs: row.latencyMs,

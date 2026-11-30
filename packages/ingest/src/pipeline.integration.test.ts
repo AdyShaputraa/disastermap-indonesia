@@ -12,19 +12,9 @@ import { TEST_REDIS_URL } from '../test/redis-url.js';
 import { RedisCache } from './cache.js';
 import { ProviderHealthService } from './health.js';
 import { IngestionPipeline } from './pipeline.js';
-import {
-  BmkgAdapter,
-  BnpbCkanAdapter,
-  OsmAdapter,
-  UsgsAdapter,
-} from './providers/index.js';
+import { BmkgAdapter, BnpbCkanAdapter, OsmAdapter, UsgsAdapter } from './providers/index.js';
 import type { ProviderRuntime, ProviderRuntimes } from './registry.js';
-import type {
-  ProviderAdapter,
-  ProviderId,
-  ProviderKind,
-  ProviderLogger,
-} from './types.js';
+import type { ProviderAdapter, ProviderId, ProviderKind, ProviderLogger } from './types.js';
 
 const logger: ProviderLogger = {
   debug: vi.fn(),
@@ -193,9 +183,10 @@ let prisma: PrismaClient;
 let redis: ReturnType<typeof createRedisClient>;
 let cache!: RedisCache;
 
-function createPipeline(
-  overrides: Partial<ProviderRuntimes> = {},
-): { pipeline: IngestionPipeline; http: FakeHttpClient } {
+function createPipeline(overrides: Partial<ProviderRuntimes> = {}): {
+  pipeline: IngestionPipeline;
+  http: FakeHttpClient;
+} {
   const http = new FakeHttpClient(fixtureHandler);
   const pipeline = new IngestionPipeline({
     prisma,

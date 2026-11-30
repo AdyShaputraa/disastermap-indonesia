@@ -44,9 +44,7 @@ describe('FIRMS adapter', () => {
     });
     expect(events[1]?.severity).toBe('extreme');
     expect(events[0]?.externalId).toContain('VIIRS_NOAA20_NRT');
-    expect(http.calls[0]?.url).toContain(
-      '/api/area/csv/test-key/VIIRS_NOAA20_NRT/95,-11,141,6/1',
-    );
+    expect(http.calls[0]?.url).toContain('/api/area/csv/test-key/VIIRS_NOAA20_NRT/95,-11,141,6/1');
   });
 
   it('accepts MODIS brightness column variants', async () => {

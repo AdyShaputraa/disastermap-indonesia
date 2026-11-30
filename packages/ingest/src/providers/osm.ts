@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { assertHttpSuccess } from '../http.js';
-import { parseNumber, pointGeometry } from '../normalize.js';
 import type { BoundingBox } from '../normalize.js';
+import { parseNumber, pointGeometry } from '../normalize.js';
 import type {
   NormalizedFacility,
   NormalizedFacilityKind,

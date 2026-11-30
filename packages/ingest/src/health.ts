@@ -30,8 +30,6 @@ export class ProviderHealthService {
 
   async get(provider: ProviderId): Promise<ProviderHealthView> {
     const health = await this.list();
-    return (
-      health.find((item) => item.provider === provider) ?? { provider, ...EMPTY_HEALTH }
-    );
+    return health.find((item) => item.provider === provider) ?? { provider, ...EMPTY_HEALTH };
   }
 }

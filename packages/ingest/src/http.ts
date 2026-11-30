@@ -17,9 +17,7 @@ export interface HttpClient {
   request(request: HttpRequest): Promise<HttpResponse>;
 }
 
-export interface Sleep {
-  (milliseconds: number): Promise<void>;
-}
+export type Sleep = (milliseconds: number) => Promise<void>;
 
 export const defaultSleep: Sleep = (milliseconds) =>
   new Promise((resolve) => {

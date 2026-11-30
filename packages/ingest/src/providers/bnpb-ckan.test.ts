@@ -103,9 +103,7 @@ describe('BNPB CKAN adapter', () => {
     );
     const adapter = new BnpbCkanAdapter({ baseUrl: 'https://data.bnpb.test' });
 
-    await expect(adapter.fetch(context(http))).rejects.toThrow(
-      'unsuccessful response',
-    );
+    await expect(adapter.fetch(context(http))).rejects.toThrow('unsuccessful response');
   });
 
   it('fails when records contain no yearly values', async () => {
@@ -122,8 +120,6 @@ describe('BNPB CKAN adapter', () => {
     );
     const adapter = new BnpbCkanAdapter({ baseUrl: 'https://data.bnpb.test' });
 
-    await expect(adapter.fetch(context(http))).rejects.toThrow(
-      'no yearly disaster statistics',
-    );
+    await expect(adapter.fetch(context(http))).rejects.toThrow('no yearly disaster statistics');
   });
 });

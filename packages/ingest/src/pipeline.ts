@@ -1,15 +1,10 @@
 import type { PrismaClient } from '@disastermap/database/prisma';
-import { createHttpClientStack, type CacheStore } from './cache.js';
+import { type CacheStore, createHttpClientStack } from './cache.js';
 import { FetchHttpClient, type HttpClient } from './http.js';
 import type { ProviderRuntimes } from './registry.js';
 import { IngestionRepository, type RunStatus } from './repository.js';
 import type { RetryPolicy } from './retry.js';
-import type {
-  NormalizedRecord,
-  ProviderId,
-  ProviderLogger,
-  ProviderRunCounts,
-} from './types.js';
+import type { NormalizedRecord, ProviderId, ProviderLogger, ProviderRunCounts } from './types.js';
 
 export interface IngestionPipelineOptions {
   prisma: PrismaClient;
@@ -55,7 +50,8 @@ export class IngestionPipeline {
     this.baseHttpClient =
       options.baseHttpClient ??
       new FetchHttpClient({
-        userAgent: 'DisasterMap-Indonesia/0.1 (+https://github.com/AdyShaputraa/disastermap-indonesia)',
+        userAgent:
+          'DisasterMap-Indonesia/0.1 (+https://github.com/AdyShaputraa/disastermap-indonesia)',
       });
     this.cache = options.cache;
     this.retry = options.retry;
@@ -157,13 +153,8 @@ export class IngestionPipeline {
       }
 
       const status: RunStatus =
-        counts.failed === 0
-          ? 'succeeded'
-          : totalSuccessful(counts) > 0
-            ? 'partial'
-            : 'failed';
-      const errorMessage =
-        counts.failed === 0 ? undefined : `${counts.failed} records failed`;
+        counts.failed === 0 ? 'succeeded' : totalSuccessful(counts) > 0 ? 'partial' : 'failed';
+      const errorMessage = counts.failed === 0 ? undefined : `${counts.failed} records failed`;
       const durationMs = Date.now() - startedAt;
 
       await this.repository.finishRun(runId, {
@@ -173,14 +164,12 @@ export class IngestionPipeline {
       });
       await this.repository.updateHealth({
         provider,
-        status: status === 'succeeded' ? 'healthy' : status === 'partial' ? 'degraded' : 'unhealthy',
+        status:
+          status === 'succeeded' ? 'healthy' : status === 'partial' ? 'degraded' : 'unhealthy',
         latencyMs: durationMs,
         ...(errorMessage ? { errorMessage } : {}),
       });
-      this.options.logger.info(
-        { provider, status, counts, durationMs },
-        'ingestion run finished',
-      );
+      this.options.logger.info({ provider, status, counts, durationMs }, 'ingestion run finished');
 
       return {
         provider,
@@ -228,7 +217,9 @@ export class IngestionPipeline {
     return results;
   }
 
-  private async saveRecord(record: NormalizedRecord): Promise<'inserted' | 'updated' | 'deduplicated'> {
+  private async saveRecord(
+    record: NormalizedRecord,
+  ): Promise<'inserted' | 'updated' | 'deduplicated'> {
     if (record.kind === 'event') {
       return this.repository.saveEvent(record);
     }

@@ -46,9 +46,7 @@ const featureSchema = z
             severityunit: z.string().optional(),
           })
           .optional(),
-        affectedcountries: z
-          .array(z.object({ iso3: z.string() }).passthrough())
-          .optional(),
+        affectedcountries: z.array(z.object({ iso3: z.string() }).passthrough()).optional(),
       })
       .passthrough(),
   })
@@ -91,9 +89,8 @@ export class GdacsAdapter implements ProviderAdapter {
   private readonly now: () => Date;
 
   constructor(options: GdacsAdapterOptions = {}) {
-    this.baseUrl = (
-      options.baseUrl ?? 'https://www.gdacs.org/gdacsapi/api/Events/geteventlist/search'
-    );
+    this.baseUrl =
+      options.baseUrl ?? 'https://www.gdacs.org/gdacsapi/api/Events/geteventlist/search';
     this.countryIso3 = options.countryIso3 ?? 'IDN';
     this.eventTypes = options.eventTypes ?? ['EQ', 'TC', 'FL', 'VO', 'DR', 'WF'];
     this.pageSize = Math.min(100, Math.max(1, options.pageSize ?? 100));

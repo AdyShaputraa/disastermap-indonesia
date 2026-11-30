@@ -22,9 +22,7 @@ describe('ingest environment', () => {
     expect(env.OSM_ENABLED).toBe(false);
     expect(env.INGEST_HTTP_RETRIES).toBe(3);
     expect(env.INGEST_CACHE_ENABLED).toBe(true);
-    expect(env.BNPB_CKAN_RESOURCE_ID).toBe(
-      '5dfcae7e-acb3-4548-82b5-61d876ea478a',
-    );
+    expect(env.BNPB_CKAN_RESOURCE_ID).toBe('5dfcae7e-acb3-4548-82b5-61d876ea478a');
   });
 
   it('parses booleans and numbers', () => {
@@ -41,9 +39,7 @@ describe('ingest environment', () => {
   });
 
   it('rejects an invalid bounding box', () => {
-    expect(() => parseIngestEnv({ ...baseEnv, FIRMS_BBOX: '1,2,3' })).toThrowError(
-      /FIRMS_BBOX/,
-    );
+    expect(() => parseIngestEnv({ ...baseEnv, FIRMS_BBOX: '1,2,3' })).toThrowError(/FIRMS_BBOX/);
   });
 });
 
@@ -57,9 +53,7 @@ describe('normalisation helpers', () => {
   });
 
   it('treats a timestamp without a zone as UTC', () => {
-    expect(parseUtcDate('2026-11-30T12:28:04').toISOString()).toBe(
-      '2026-11-30T12:28:04.000Z',
-    );
+    expect(parseUtcDate('2026-11-30T12:28:04').toISOString()).toBe('2026-11-30T12:28:04.000Z');
     expect(parseUtcDate('2026-11-30T12:28:04+00:00').toISOString()).toBe(
       '2026-11-30T12:28:04.000Z',
     );

@@ -1,11 +1,7 @@
 import { z } from 'zod';
 import { assertHttpSuccess } from '../http.js';
 import { parseNumber, pointGeometry } from '../normalize.js';
-import type {
-  NormalizedStatistic,
-  ProviderAdapter,
-  ProviderFetchContext,
-} from '../types.js';
+import type { NormalizedStatistic, ProviderAdapter, ProviderFetchContext } from '../types.js';
 
 const envelopeSchema = <T extends z.ZodType>(result: T) =>
   z
@@ -85,9 +81,7 @@ export class BnpbCkanAdapter implements ProviderAdapter {
       headers: { accept: 'application/json' },
     });
     assertHttpSuccess(packageResponse);
-    const packageEnvelope = envelopeSchema(packageSchema).parse(
-      JSON.parse(packageResponse.body),
-    );
+    const packageEnvelope = envelopeSchema(packageSchema).parse(JSON.parse(packageResponse.body));
 
     if (!packageEnvelope.success || !packageEnvelope.result) {
       throw new Error('BNPB CKAN package_show returned an unsuccessful response');
@@ -117,9 +111,7 @@ export class BnpbCkanAdapter implements ProviderAdapter {
         headers: { accept: 'application/json' },
       });
       assertHttpSuccess(dataResponse);
-      const dataEnvelope = envelopeSchema(datastoreSchema).parse(
-        JSON.parse(dataResponse.body),
-      );
+      const dataEnvelope = envelopeSchema(datastoreSchema).parse(JSON.parse(dataResponse.body));
 
       if (!dataEnvelope.success || !dataEnvelope.result) {
         throw new Error('BNPB CKAN datastore_search returned an unsuccessful response');

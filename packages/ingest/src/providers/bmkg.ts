@@ -7,11 +7,7 @@ import {
   pointGeometry,
   severityFromMagnitude,
 } from '../normalize.js';
-import type {
-  NormalizedEvent,
-  ProviderAdapter,
-  ProviderFetchContext,
-} from '../types.js';
+import type { NormalizedEvent, ProviderAdapter, ProviderFetchContext } from '../types.js';
 
 const gempaSchema = z
   .object({
@@ -50,10 +46,7 @@ export class BmkgAdapter implements ProviderAdapter {
   private readonly baseUrl: string;
 
   constructor(options: BmkgAdapterOptions = {}) {
-    this.baseUrl = (options.baseUrl ?? 'https://data.bmkg.go.id/DataMKG/TEWS').replace(
-      /\/$/,
-      '',
-    );
+    this.baseUrl = (options.baseUrl ?? 'https://data.bmkg.go.id/DataMKG/TEWS').replace(/\/$/, '');
   }
 
   isConfigured(): boolean {

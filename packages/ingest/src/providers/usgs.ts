@@ -1,12 +1,8 @@
 import { z } from 'zod';
 import { assertHttpSuccess } from '../http.js';
-import { parseNumber, severityFromAlert, severityFromMagnitude } from '../normalize.js';
 import type { BoundingBox } from '../normalize.js';
-import type {
-  NormalizedEvent,
-  ProviderAdapter,
-  ProviderFetchContext,
-} from '../types.js';
+import { parseNumber, severityFromAlert, severityFromMagnitude } from '../normalize.js';
+import type { NormalizedEvent, ProviderAdapter, ProviderFetchContext } from '../types.js';
 
 const featureSchema = z
   .object({
@@ -62,9 +58,7 @@ export class UsgsAdapter implements ProviderAdapter {
   private readonly now: () => Date;
 
   constructor(options: UsgsAdapterOptions = {}) {
-    this.baseUrl = (
-      options.baseUrl ?? 'https://earthquake.usgs.gov/fdsnws/event/1/query'
-    );
+    this.baseUrl = options.baseUrl ?? 'https://earthquake.usgs.gov/fdsnws/event/1/query';
     this.bbox = options.bbox ?? { west: 95, south: -11, east: 141, north: 6 };
     this.minMagnitude = options.minMagnitude ?? 4.5;
     this.lookbackHours = options.lookbackHours ?? 24;
@@ -78,9 +72,7 @@ export class UsgsAdapter implements ProviderAdapter {
 
   async fetch(context: ProviderFetchContext): Promise<NormalizedEvent[]> {
     const end = this.now();
-    const start =
-      context.since ??
-      new Date(end.getTime() - this.lookbackHours * 60 * 60 * 1000);
+    const start = context.since ?? new Date(end.getTime() - this.lookbackHours * 60 * 60 * 1000);
     const url = new URL(this.baseUrl);
 
     url.searchParams.set('format', 'geojson');
@@ -122,8 +114,7 @@ export class UsgsAdapter implements ProviderAdapter {
           ? severityFromMagnitude(magnitude)
           : severityFromAlert(properties.alert);
       const title =
-        properties.title ??
-        `M${magnitude ?? '?'} - ${properties.place ?? 'Unknown location'}`;
+        properties.title ?? `M${magnitude ?? '?'} - ${properties.place ?? 'Unknown location'}`;
 
       events.push({
         kind: 'event',

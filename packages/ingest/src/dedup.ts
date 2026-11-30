@@ -131,13 +131,7 @@ export function buildEventDedupKey(
 
   return createHash('sha256')
     .update(
-      [
-        event.hazard,
-        timeBucket,
-        longitudeCell,
-        latitudeCell,
-        magnitudeBucket ?? '',
-      ].join('|'),
+      [event.hazard, timeBucket, longitudeCell, latitudeCell, magnitudeBucket ?? ''].join('|'),
     )
     .digest('hex');
 }

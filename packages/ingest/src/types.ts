@@ -1,14 +1,7 @@
 import type { Geometry, Point } from 'geojson';
 import type { HttpClient } from './http.js';
 
-export const PROVIDER_IDS = [
-  'bmkg',
-  'bnpb_ckan',
-  'nasa_firms',
-  'usgs',
-  'gdacs',
-  'osm',
-] as const;
+export const PROVIDER_IDS = ['bmkg', 'bnpb_ckan', 'nasa_firms', 'usgs', 'gdacs', 'osm'] as const;
 
 export type ProviderId = (typeof PROVIDER_IDS)[number];
 

@@ -1,7 +1,7 @@
-import { createRedisClient, closeRedis } from '@disastermap/redis';
 import { execSync } from 'node:child_process';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { closeRedis, createRedisClient } from '@disastermap/redis';
 import { Client } from 'pg';
 import { TEST_DATABASE_URL } from './database-url.js';
 import { TEST_REDIS_URL } from './redis-url.js';

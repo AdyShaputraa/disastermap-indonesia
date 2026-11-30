@@ -1,8 +1,5 @@
 import { loadEnvFile } from '@disastermap/config';
-import {
-  closeDatabase,
-  createDatabasePool,
-} from '@disastermap/database';
+import { closeDatabase, createDatabasePool } from '@disastermap/database';
 import {
   closePrismaClient,
   createPrismaClient,
@@ -46,9 +43,7 @@ async function listProviderHealth(): Promise<void> {
 
 async function runProviders(providerArg: string | undefined): Promise<ProviderRunResult[]> {
   const providers: ProviderId[] =
-    providerArg && providerArg !== 'all'
-      ? [parseProvider(providerArg)]
-      : [...PROVIDER_IDS];
+    providerArg && providerArg !== 'all' ? [parseProvider(providerArg)] : [...PROVIDER_IDS];
   const pipeline = new IngestionPipeline({
     prisma,
     runtimes,
@@ -98,9 +93,5 @@ main()
     process.exitCode = 1;
   })
   .finally(async () => {
-    await Promise.allSettled([
-      closePrismaClient(prisma),
-      closeRedis(redis),
-      closeDatabase(pool),
-    ]);
+    await Promise.allSettled([closePrismaClient(prisma), closeRedis(redis), closeDatabase(pool)]);
   });

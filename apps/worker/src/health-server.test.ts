@@ -70,12 +70,9 @@ describe('worker health server', () => {
   });
 
   it('reports provider health', async () => {
-    const response = await call(
-      healthy,
-      '/providers',
-      undefined,
-      async () => [{ provider: 'bmkg', status: 'healthy' }],
-    );
+    const response = await call(healthy, '/providers', undefined, async () => [
+      { provider: 'bmkg', status: 'healthy' },
+    ]);
 
     expect(response.status).toBe(200);
     expect(response.body).toEqual({

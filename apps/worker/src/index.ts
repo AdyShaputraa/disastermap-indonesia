@@ -5,10 +5,7 @@ import {
   closeDatabase,
   createDatabasePool,
 } from '@disastermap/database';
-import {
-  closePrismaClient,
-  createPrismaClient,
-} from '@disastermap/database/prisma';
+import { closePrismaClient, createPrismaClient } from '@disastermap/database/prisma';
 import { ProviderHealthService } from '@disastermap/ingest';
 import { createLogger } from '@disastermap/logger';
 import { checkRedis, closeRedis, createRedisClient } from '@disastermap/redis';
@@ -88,11 +85,7 @@ async function shutdown(signal: NodeJS.Signals): Promise<void> {
       logger.error({ err: error }, 'worker health server failed to close');
     }
 
-    await Promise.allSettled([
-      closePrismaClient(prisma),
-      closeRedis(redis),
-      closeDatabase(pool),
-    ]);
+    await Promise.allSettled([closePrismaClient(prisma), closeRedis(redis), closeDatabase(pool)]);
     logger.info('worker stopped');
     clearTimeout(forceExit);
     process.exit(error ? 1 : 0);

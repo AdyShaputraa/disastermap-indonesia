@@ -2,10 +2,9 @@ import { describe, expect, it } from 'vitest';
 import { buildEventDedupKey, dedupPolicyFor } from './dedup.js';
 import type { NormalizedEvent } from './types.js';
 
-function event(overrides: Partial<NormalizedEvent> = {}): Pick<
-  NormalizedEvent,
-  'hazard' | 'occurredAt' | 'geometry' | 'magnitude'
-> {
+function event(
+  overrides: Partial<NormalizedEvent> = {},
+): Pick<NormalizedEvent, 'hazard' | 'occurredAt' | 'geometry' | 'magnitude'> {
   return {
     hazard: 'earthquake',
     occurredAt: new Date('2026-11-30T12:20:00.000Z'),
@@ -43,17 +42,13 @@ describe('buildEventDedupKey', () => {
 
   it('separates events in a different time bucket', () => {
     expect(buildEventDedupKey(event())).not.toBe(
-      buildEventDedupKey(
-        event({ occurredAt: new Date('2026-11-30T14:05:00.000Z') }),
-      ),
+      buildEventDedupKey(event({ occurredAt: new Date('2026-11-30T14:05:00.000Z') })),
     );
   });
 
   it('separates events in a different spatial cell', () => {
     expect(buildEventDedupKey(event())).not.toBe(
-      buildEventDedupKey(
-        event({ geometry: { type: 'Point', coordinates: [106.95, -6.1754] } }),
-      ),
+      buildEventDedupKey(event({ geometry: { type: 'Point', coordinates: [106.95, -6.1754] } })),
     );
   });
 
@@ -82,9 +77,9 @@ describe('buildEventDedupKey', () => {
   });
 
   it('does not include magnitude for non-earthquake hazards', () => {
-    expect(
-      buildEventDedupKey(event({ hazard: 'flood', magnitude: 1 })),
-    ).toBe(buildEventDedupKey(event({ hazard: 'flood', magnitude: 9 })));
+    expect(buildEventDedupKey(event({ hazard: 'flood', magnitude: 1 }))).toBe(
+      buildEventDedupKey(event({ hazard: 'flood', magnitude: 9 })),
+    );
   });
 
   it('exposes the documented policy', () => {

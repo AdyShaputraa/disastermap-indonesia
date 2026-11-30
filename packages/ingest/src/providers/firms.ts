@@ -1,8 +1,8 @@
 import { parse } from 'csv-parse/sync';
 import { z } from 'zod';
 import { assertHttpSuccess } from '../http.js';
-import { parseNumber, pointGeometry, roundTo } from '../normalize.js';
 import type { BoundingBox } from '../normalize.js';
+import { parseNumber, pointGeometry, roundTo } from '../normalize.js';
 import type {
   NormalizedEvent,
   NormalizedSeverity,
@@ -51,9 +51,10 @@ export class FirmsAdapter implements ProviderAdapter {
     this.bbox = options.bbox ?? { west: 95, south: -11, east: 141, north: 6 };
     this.dayRange = Math.min(5, Math.max(1, options.dayRange ?? 1));
     this.date = options.date;
-    this.baseUrl = (
-      options.baseUrl ?? 'https://firms.modaps.eosdis.nasa.gov/api/area/csv'
-    ).replace(/\/$/, '');
+    this.baseUrl = (options.baseUrl ?? 'https://firms.modaps.eosdis.nasa.gov/api/area/csv').replace(
+      /\/$/,
+      '',
+    );
   }
 
   isConfigured(): boolean {
@@ -75,16 +76,14 @@ export class FirmsAdapter implements ProviderAdapter {
     });
     assertHttpSuccess(response);
 
-    const rows = z
-      .array(rowSchema)
-      .parse(
-        parse(response.body, {
-          columns: true,
-          skip_empty_lines: true,
-          trim: true,
-          relax_column_count: true,
-        }),
-      );
+    const rows = z.array(rowSchema).parse(
+      parse(response.body, {
+        columns: true,
+        skip_empty_lines: true,
+        trim: true,
+        relax_column_count: true,
+      }),
+    );
 
     return rows.map((row) => normalizeRow(row, this.source));
   }
@@ -106,9 +105,7 @@ function normalizeRow(row: z.infer<typeof rowSchema>, source: string): Normalize
   }
 
   const time = row.acq_time.padStart(4, '0');
-  const occurredAt = new Date(
-    `${row.acq_date}T${time.slice(0, 2)}:${time.slice(2, 4)}:00.000Z`,
-  );
+  const occurredAt = new Date(`${row.acq_date}T${time.slice(0, 2)}:${time.slice(2, 4)}:00.000Z`);
 
   if (Number.isNaN(occurredAt.getTime())) {
     throw new Error(`FIRMS returned an invalid acquisition time: ${row.acq_time}`);

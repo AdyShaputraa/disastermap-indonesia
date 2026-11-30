@@ -1,10 +1,10 @@
 import { createHash } from 'node:crypto';
 import type { HttpClient, HttpRequest, HttpResponse } from './http.js';
 import {
-  RateLimiter,
   RateLimitedHttpClient,
-  RetryingHttpClient,
+  RateLimiter,
   type RateLimiterOptions,
+  RetryingHttpClient,
   type RetryPolicy,
 } from './retry.js';
 
