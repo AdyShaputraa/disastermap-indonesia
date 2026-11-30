@@ -103,6 +103,9 @@ importers:
       '@disastermap/database':
         specifier: workspace:*
         version: link:../../packages/database
+      '@disastermap/ingest':
+        specifier: workspace:*
+        version: link:../../packages/ingest
       '@disastermap/logger':
         specifier: workspace:*
         version: link:../../packages/logger
