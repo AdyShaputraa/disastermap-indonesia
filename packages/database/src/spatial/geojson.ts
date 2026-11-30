@@ -6,11 +6,7 @@ import type {
   MultiPolygon,
   Point,
 } from 'geojson';
-import type {
-  AdministrativeAreaRow,
-  FacilityRow,
-  RiskZoneRow,
-} from './domain.js';
+import type { AdministrativeAreaRow, FacilityRow, RiskZoneRow } from './domain.js';
 
 const GEOMETRY_TYPES = new Set<Geometry['type']>([
   'Point',
@@ -32,7 +28,7 @@ const TYPE_LABELS: Record<Geometry['type'], string> = {
   GeometryCollection: 'geometrycollection',
 };
 
-function isGeometry(value: unknown): value is Geometry {
+export function isGeoJsonGeometry(value: unknown): value is Geometry {
   if (typeof value !== 'object' || value === null) {
     return false;
   }
@@ -43,7 +39,10 @@ function isGeometry(value: unknown): value is Geometry {
     geometries?: unknown;
   };
 
-  if (typeof candidate.type !== 'string' || !GEOMETRY_TYPES.has(candidate.type as Geometry['type'])) {
+  if (
+    typeof candidate.type !== 'string' ||
+    !GEOMETRY_TYPES.has(candidate.type as Geometry['type'])
+  ) {
     return false;
   }
 
@@ -67,7 +66,7 @@ export function parseGeometry(value: string | null | undefined): Geometry {
     throw new Error('Spatial row contains invalid GeoJSON');
   }
 
-  if (!isGeometry(parsed)) {
+  if (!isGeoJsonGeometry(parsed)) {
     throw new Error('Spatial row contains an unsupported GeoJSON geometry');
   }
 
@@ -102,9 +101,10 @@ export function toFeature<TGeometry extends Geometry, TProperties extends GeoJso
   };
 }
 
-export function toFeatureCollection<TGeometry extends Geometry, TProperties extends GeoJsonProperties>(
-  features: Feature<TGeometry, TProperties>[],
-): FeatureCollection<TGeometry, TProperties> {
+export function toFeatureCollection<
+  TGeometry extends Geometry,
+  TProperties extends GeoJsonProperties,
+>(features: Feature<TGeometry, TProperties>[]): FeatureCollection<TGeometry, TProperties> {
   return {
     type: 'FeatureCollection',
     features,
@@ -121,9 +121,7 @@ export interface FacilityFeatureProperties {
   distanceMeters?: number;
 }
 
-export function serializeFacility(
-  row: FacilityRow,
-): Feature<Point, FacilityFeatureProperties> {
+export function serializeFacility(row: FacilityRow): Feature<Point, FacilityFeatureProperties> {
   const geometry = parseGeometryOfType<Point>(row.geometry, 'Point');
   const properties: FacilityFeatureProperties = {
     code: row.code,

@@ -119,8 +119,8 @@ describe('GeoJSON serializers', () => {
   });
 
   it('rejects a missing geometry', () => {
-    expect(() => serializeFacilities([{ ...facility, geometry: null as unknown as string }])).toThrow(
-      'missing a GeoJSON geometry',
-    );
+    expect(() =>
+      serializeFacilities([{ ...facility, geometry: null as unknown as string }]),
+    ).toThrow('missing a GeoJSON geometry');
   });
 });
