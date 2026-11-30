@@ -1,9 +1,9 @@
 # Architecture
 
-This document describes the runtime foundation established for DisasterMap
-Indonesia. It covers the service topology, package boundaries, request flow,
-health model, environment validation, and the constraints that come with the
-current scaffold.
+This document describes the runtime foundation and PostGIS database layer
+established for DisasterMap Indonesia. It covers the service topology, package
+boundaries, request flow, health model, environment validation, spatial schema,
+and the constraints that come with the current scaffold.
 
 ## Goals and non-goals
 
@@ -14,13 +14,16 @@ Goals of this scaffold:
 - shared contracts and infrastructure clients without copy and paste;
 - a local stack that is close to the container topology used in CI;
 - fail-fast configuration and machine-readable health endpoints;
+- a PostGIS schema, migrations, GeoJSON serializers, and spatial query services;
+- integration tests that run against real PostGIS;
 - a CI pipeline that proves the stack starts, not only that it compiles.
 
 Non-goals for this stage:
 
-- domain modelling, database migrations, or seed data;
-- authentication, authorization, or public API surface;
-- map rendering, spatial features, or ingest jobs;
+- HTTP endpoints for spatial queries or writes;
+- authoritative seed data or data ingestion pipelines;
+- authentication, authorization, or a public API surface;
+- map rendering or worker job consumers;
 - production hardening such as TLS, secret management, backups, or autoscaling.
 
 ## Container topology
@@ -35,7 +38,8 @@ flowchart LR
 
   web -->|"server-side readiness fetch"| api
 
-  api --> postgres[("PostgreSQL 17\n+ PostGIS 3.6")]
+  migrate["Prisma migrate\none-shot"] --> postgres[("PostgreSQL 17\n+ PostGIS 3.6")]
+  api --> postgres
   api --> redis[("Redis 8")]
   worker["Worker\n:3002 health"] --> postgres
   worker --> redis
@@ -54,6 +58,7 @@ name.
 | `web`      | Server-rendered operator status page                       | Next.js 16, React 19 | 3000           | 3000      |
 | `api`      | HTTP API, readiness aggregation, request logging           | Express 5, Node 24   | 3001           | 3001      |
 | `worker`   | Long-running process boundary and health server            | Node 24              | 3002           | 3002      |
+| `migrate`  | One-shot Prisma migration runner                           | Node 24, Prisma 7    | none           | none      |
 | `postgres` | Relational store with PostGIS                              | PostgreSQL 17        | 5432           | 5432      |
 | `redis`    | Cache and future job backend                               | Redis 8              | 6379           | 6379      |
 
@@ -96,6 +101,15 @@ The web app imports `/schemas` and `/validate`. That keeps filesystem code out
 of the Next server bundle. Importing the root entry from a server component
 made Turbopack trace the entire repository, which would have inflated the
 standalone image.
+
+`@disastermap/database` also exposes subpaths:
+
+- `/spatial` contains GeoJSON serializers and `SpatialQueryService`.
+- `/prisma` creates a Prisma Client on the shared pg pool.
+- The root entry remains the pool and health-check layer.
+
+The API and worker import only the root entry today. The Prisma runtime is not
+loaded until a process imports `/spatial` or `/prisma`.
 
 ## Request flow
 
@@ -197,10 +211,13 @@ Nginx starts only after the API and web are healthy.
 Compose startup order:
 
 1. Postgres and Redis start and pass their native healthchecks.
-2. API and worker start, bind their health servers, and begin reporting
-   readiness. Neither process blocks startup on a database connection.
-3. The web container starts after the API is healthy.
-4. Nginx starts after the API and web are healthy.
+2. The one-shot `migrate` service applies Prisma migrations and must exit
+   successfully.
+3. API and worker start after migrations complete, bind their health servers,
+   and begin reporting readiness. Neither process blocks startup on a database
+   connection.
+4. The web container starts after the API is healthy.
+5. Nginx starts after the API and web are healthy.
 
 API and worker handle `SIGTERM` and `SIGINT`. They stop accepting connections,
 close the Postgres pool and Redis client, and exit. A 10 second timer forces
@@ -236,11 +253,30 @@ Postgres uses the `postgis/postgis:17-3.6-alpine` image. The init directory is
 mounted at `/docker-entrypoint-initdb.d`, and `001-extensions.sql` enables
 PostGIS and pgcrypto. Init scripts run only when the data volume is empty.
 
-There is no application schema and no migration runner yet. That is deliberate
-for this scaffold. Before the first domain table is added, add a migration tool
-and a one-shot migration service, then make the API and worker depend on its
-successful completion. Do not rely on `docker-entrypoint-initdb.d` for schema
-changes; it will not rerun on an existing volume.
+Prisma owns the application schema and migration history. Three models are
+defined:
+
+- `facilities`, with a `geography(Point,4326)` location for meter-based radius
+  and nearest searches;
+- `administrative_areas`, with a `geometry(MultiPolygon,4326)` boundary;
+- `risk_zones`, with a `geometry(MultiPolygon,4326)` boundary and validity
+  dates.
+
+Every spatial column has a GiST index. Migrations also enable PostGIS and
+pgcrypto, so a fresh database does not depend on the init script alone.
+
+The one-shot Compose `migrate` service runs `prisma migrate deploy` before the
+API and worker. It uses a dedicated image containing the Prisma CLI, schema,
+and migrations. On the host, run `pnpm db:deploy` after starting Postgres.
+
+Do not rely on `docker-entrypoint-initdb.d` for schema changes; it will not
+rerun on an existing volume. Add new migrations under
+`packages/database/prisma/migrations` and apply them through Prisma.
+
+Redis runs with append-only persistence and a periodic snapshot. There is no
+password or TLS in local Compose. Both Postgres and Redis are published to the
+host for developer convenience. Remove those port mappings before exposing the
+stack outside a development machine.
 
 Redis runs with append-only persistence and a periodic snapshot. There is no
 password or TLS in local Compose. Both Postgres and Redis are published to the
@@ -295,6 +331,10 @@ standalone server, static chunks, and public files into the runtime image. A
 small postbuild script also copies static assets into the standalone directory
 so `pnpm --filter @disastermap/web start` runs the same server locally.
 
+The migration image installs only the database package dependencies and copies
+the Prisma schema, migrations, and config. It has no application runtime and is
+used only by the one-shot `migrate` service.
+
 ## Observability
 
 The API and worker use pino with ISO timestamps and a service base field.
@@ -319,7 +359,11 @@ to be wired to an uptime monitor or orchestrator probe.
 | Shared health contract                     | API, worker, and web agree on the payload without duplication        |
 | Nginx as the only browser entry            | Same-origin web and API, simpler CORS, one place for gateway headers |
 | Readiness checks in parallel with timeouts | Bounded probe latency and useful failure detail                      |
-| PostGIS enabled by init SQL                | Deterministic local setup without a migration framework              |
+| Prisma for schema and migrations           | Typed schema, migration history, and deterministic deployment        |
+| `pg` and `Prisma.sql` for spatial queries  | Parameterized PostGIS SQL with explicit control over geometry        |
+| Geography for facility points              | Radius and nearest results in meters without manual projection       |
+| One-shot migration service                 | Schema changes complete before API and worker start                  |
+| Database subpath exports                   | Prisma runtime stays out of processes that only need health checks   |
 | Filtered production installs in images     | Smaller images without changing local install semantics              |
 | Next standalone output                     | Small self-contained web runtime image                               |
 | Biome for lint and format                  | One fast tool with one configuration; no ESLint/Prettier split       |
@@ -327,13 +371,15 @@ to be wired to an uptime monitor or orchestrator probe.
 
 ## Next architectural steps
 
-Before adding domain features:
+Before adding product-facing features:
 
-1. Choose and add a migration tool, with a one-shot Compose migration service.
-2. Define the domain schema and spatial indexes.
-3. Add authentication and a browser-safe session model.
-4. Add queue consumers to the worker, likely BullMQ on the existing Redis
+1. Wire the spatial query services into versioned API routes with authorization.
+2. Add write services and validation for facilities, administrative areas, and
+   risk zones.
+3. Add a data ingestion and import pipeline with provenance tracking.
+4. Add authentication and a browser-safe session model.
+5. Add queue consumers to the worker, likely BullMQ on the existing Redis
    connection, with separate queue names per job family.
-5. Add structured health and metrics coverage for queue lag and worker
+6. Add structured health and metrics coverage for queue lag and worker
    throughput.
-6. Add TLS and secret management before any non-local deployment.
+7. Add TLS and secret management before any non-local deployment.

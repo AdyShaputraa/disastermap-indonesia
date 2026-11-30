@@ -29,6 +29,7 @@ development, linting, tests, and builds.
 cp .env.example .env
 pnpm install
 docker compose up -d postgres redis
+pnpm db:deploy
 pnpm dev
 ```
 
@@ -59,11 +60,12 @@ a process bound only to IPv4 would be bypassed or refuse the connection.
 ```bash
 cp .env.example .env
 docker compose up -d --build
-docker compose ps
+docker compose ps -a
 ```
 
-The Compose file waits on healthchecks. A successful start shows every service
-as `healthy`. Nginx is the browser entry point on port 8080.
+The Compose file waits on healthchecks. A successful start shows every
+long-running service as `healthy` and the one-shot `migrate` service as exited
+with code 0. Nginx is the browser entry point on port 8080.
 
 Useful commands:
 
@@ -81,8 +83,12 @@ docker compose down -v          # also deletes Postgres and Redis volumes
 
 ```bash
 docker compose up -d postgres redis
+pnpm db:deploy
 pnpm dev
 ```
+
+`pnpm db:deploy` applies pending Prisma migrations. Run it again after pulling
+schema changes.
 
 This starts:
 
@@ -121,30 +127,31 @@ Root `.env` is read by the API and worker. Next.js reads `apps/web/.env.local`
 when running `next dev` or `next build`; it does not read the root `.env`.
 Compose passes explicit values to every container.
 
-| Variable                         | Used by     | Default                 | Notes                                                 |
-| -------------------------------- | ----------- | ----------------------- | ----------------------------------------------------- |
-| `NODE_ENV`                       | all         | `development`           | Compose sets `production`                             |
-| `LOG_LEVEL`                      | API, worker | `info`                  | pino levels, including `silent`                       |
-| `SERVICE_VERSION`                | all         | `0.1.0`                 | Reported by health endpoints                          |
-| `POSTGRES_USER`                  | Compose     | `disastermap`           | Database bootstrap only                               |
-| `POSTGRES_PASSWORD`              | Compose     | `disastermap`           | Use a URL-safe value or set `DATABASE_URL` explicitly |
-| `POSTGRES_DB`                    | Compose     | `disastermap`           | Database bootstrap only                               |
-| `POSTGRES_PORT`                  | Compose     | `5432`                  | Host port                                             |
-| `DATABASE_URL`                   | API, worker | required                | `postgres://` or `postgresql://`                      |
-| `DATABASE_POOL_MAX`              | API, worker | `10`                    | Maximum pg pool size                                  |
-| `DATABASE_CONNECTION_TIMEOUT_MS` | API, worker | `5000`                  | Connection timeout                                    |
-| `REDIS_PORT`                     | Compose     | `6379`                  | Host port                                             |
-| `REDIS_URL`                      | API, worker | required                | `redis://` or `rediss://`                             |
-| `REDIS_KEY_PREFIX`               | API, worker | `disastermap`           | ioredis key prefix                                    |
-| `API_PORT`                       | Compose     | `3001`                  | Host port only; container listens on 3001             |
-| `CORS_ORIGINS`                   | API         | local origins           | Comma separated allowlist; `*` allows all             |
-| `HEALTHCHECK_TIMEOUT_MS`         | API, worker | `2000`                  | Per-dependency check timeout                          |
-| `WEB_PORT`                       | Compose     | `3000`                  | Host port only; container listens on 3000             |
-| `INTERNAL_API_URL`               | Web         | `http://127.0.0.1:3001` | Compose uses `http://api:3001`                        |
-| `NEXT_PUBLIC_API_BASE_URL`       | Web         | `/api`                  | Browser-facing API path                               |
-| `NEXT_PUBLIC_APP_NAME`           | Web         | `DisasterMap Indonesia` | Reserved for product metadata                         |
-| `WORKER_HEALTH_PORT`             | Compose     | `3002`                  | Host port only; container listens on 3002             |
-| `HTTP_PORT`                      | Compose     | `8080`                  | Nginx host port                                       |
+| Variable                         | Used by     | Default                     | Notes                                                 |
+| -------------------------------- | ----------- | --------------------------- | ----------------------------------------------------- |
+| `NODE_ENV`                       | all         | `development`               | Compose sets `production`                             |
+| `LOG_LEVEL`                      | API, worker | `info`                      | pino levels, including `silent`                       |
+| `SERVICE_VERSION`                | all         | `0.1.0`                     | Reported by health endpoints                          |
+| `POSTGRES_USER`                  | Compose     | `disastermap`               | Database bootstrap only                               |
+| `POSTGRES_PASSWORD`              | Compose     | `disastermap`               | Use a URL-safe value or set `DATABASE_URL` explicitly |
+| `POSTGRES_DB`                    | Compose     | `disastermap`               | Database bootstrap only                               |
+| `POSTGRES_PORT`                  | Compose     | `5432`                      | Host port                                             |
+| `DATABASE_URL`                   | API, worker | required                    | `postgres://` or `postgresql://`                      |
+| `DATABASE_POOL_MAX`              | API, worker | `10`                        | Maximum pg pool size                                  |
+| `DATABASE_CONNECTION_TIMEOUT_MS` | API, worker | `5000`                      | Connection timeout                                    |
+| `REDIS_PORT`                     | Compose     | `6379`                      | Host port                                             |
+| `REDIS_URL`                      | API, worker | required                    | `redis://` or `rediss://`                             |
+| `REDIS_KEY_PREFIX`               | API, worker | `disastermap`               | ioredis key prefix                                    |
+| `TEST_DATABASE_URL`              | DB tests    | derived from `DATABASE_URL` | Test database; defaults to `disastermap_test`         |
+| `API_PORT`                       | Compose     | `3001`                      | Host port only; container listens on 3001             |
+| `CORS_ORIGINS`                   | API         | local origins               | Comma separated allowlist; `*` allows all             |
+| `HEALTHCHECK_TIMEOUT_MS`         | API, worker | `2000`                      | Per-dependency check timeout                          |
+| `WEB_PORT`                       | Compose     | `3000`                      | Host port only; container listens on 3000             |
+| `INTERNAL_API_URL`               | Web         | `http://127.0.0.1:3001`     | Compose uses `http://api:3001`                        |
+| `NEXT_PUBLIC_API_BASE_URL`       | Web         | `/api`                      | Browser-facing API path                               |
+| `NEXT_PUBLIC_APP_NAME`           | Web         | `DisasterMap Indonesia`     | Reserved for product metadata                         |
+| `WORKER_HEALTH_PORT`             | Compose     | `3002`                      | Host port only; container listens on 3002             |
+| `HTTP_PORT`                      | Compose     | `8080`                      | Nginx host port                                       |
 
 `NEXT_PUBLIC_*` variables are embedded into client bundles at build time. The
 current page uses them only during server rendering. If a future feature reads
@@ -178,28 +185,53 @@ Open an interactive shell:
 pnpm db:psql
 ```
 
-There is no domain schema or migration runner yet. The SQL in
-`infra/postgres/init/` runs only when the Postgres volume is first created. It
+Prisma owns the schema and migration history. The SQL in
+`infra/postgres/init/` only bootstraps extensions for the container volume; it
 is not a migration system.
 
-Before adding a table:
+Common commands:
 
-1. Choose a migration tool. `node-pg-migrate` or Drizzle are reasonable
-   options; pick one and keep SQL reviewable.
-2. Add a one-shot `migrate` service to Compose using the API image or a dedicated
-   image, and run it before `api` and `worker`.
-3. Make migrations idempotent at the runner level, not by editing applied files.
-4. Add an advisory lock so parallel deployments cannot migrate at the same time.
-5. Add a migration check to CI once the first migration exists.
+```bash
+pnpm db:deploy        # apply pending migrations
+pnpm db:status        # inspect migration state
+pnpm db:generate      # regenerate Prisma Client
+pnpm db:studio        # open Prisma Studio
+pnpm db:migrate       # create or apply a development migration
+```
 
-To reset local data and rerun init scripts:
+Create a named migration after changing `packages/database/prisma/schema.prisma`:
+
+```bash
+pnpm --filter @disastermap/database exec prisma migrate dev --name add_feature
+```
+
+The Docker Compose `migrate` service runs `prisma migrate deploy` before the
+API and worker start. It is a one-shot container and should exit with code 0.
+
+The integration suite runs against a real PostGIS database and applies the same
+migrations:
+
+```bash
+pnpm test:integration
+```
+
+By default it uses `disastermap_test`. The global setup creates that database
+when the configured user has `CREATEDB`, then applies migrations. Set
+`TEST_DATABASE_URL` to point at an existing test database.
+
+Do not run `prisma migrate reset` against a database with data. Prisma may
+require explicit consent for destructive commands. For a disposable local
+environment, removing the volume is the simpler reset:
 
 ```bash
 docker compose down -v
 docker compose up -d postgres
+pnpm db:deploy
 ```
 
 This deletes all local database and Redis data. It is safe only for development.
+See `docs/database.md` for the schema, query services, and parameterization
+rules.
 
 ## Working with Redis
 
@@ -249,6 +281,19 @@ There is no CSS framework. Global tokens and layout live in
 `apps/web/src/app/globals.css`. Keep components small and styles local to the
 design system in that file until a UI library is deliberately introduced.
 
+### A database change
+
+1. Edit `packages/database/prisma/schema.prisma`.
+2. Create a migration:
+   `pnpm --filter @disastermap/database exec prisma migrate dev --name add_feature`.
+3. Review the generated SQL, especially geometry types and GiST indexes.
+4. Add or update spatial serializers and query methods.
+5. Add integration coverage in `query-service.integration.test.ts`.
+6. Run `pnpm db:deploy`, `pnpm test:integration`, and the normal quality checks.
+7. Update `docs/database.md` when the schema or query contract changes.
+
+Do not edit a migration that has already been applied. Add a new migration.
+
 ### A new shared package
 
 1. Create `packages/<name>/package.json` with `"type": "module"`, a `build`
@@ -277,7 +322,12 @@ pnpm lint
 pnpm typecheck
 pnpm test
 pnpm build
+docker compose up -d postgres
+pnpm test:integration
 ```
+
+`test:integration` creates and migrates the local test database. It is separate
+from the unit suite so `pnpm test` does not require Docker.
 
 `typecheck` and `test` build the shared packages first because apps resolve
 package output through `dist`. If a check behaves oddly after a package change,
@@ -319,9 +369,11 @@ API_PORT=3401 WEB_PORT=3400 WORKER_HEALTH_PORT=3402 HTTP_PORT=8480 docker compos
 In PowerShell, set the variables on separate lines with `$env:NAME='value'`
 before the Compose command.
 
-Verify the gateway:
+Verify migrations and the gateway:
 
 ```bash
+docker compose logs migrate
+docker compose ps -a
 curl http://127.0.0.1:8480/health/ready
 curl http://127.0.0.1:8480/api/v1/meta
 curl http://127.0.0.1:8480/healthz
@@ -329,8 +381,9 @@ curl http://127.0.0.1:8480/nginx-health
 curl http://127.0.0.1:8480/
 ```
 
-The browser page should show all dependencies as reachable. If it shows an API
-error, check `docker compose logs api web nginx`.
+The `migrate` service should be exited with code 0. The browser page should show
+all dependencies as reachable. If it shows an API error, check
+`docker compose logs api web nginx`.
 
 ### Image details
 
@@ -339,6 +392,14 @@ dependencies such as TypeScript are absent from the runtime stage. Both run as
 the `node` user, UID 1000. The web image contains the Next standalone server,
 static chunks, and public files.
 
+The Prisma Client is generated during the database package build and compiled
+into `dist`. The API and worker images include the generated runtime because
+`@prisma/client` and `@prisma/adapter-pg` are production dependencies of the
+database package.
+
+The migration image is separate and contains the Prisma CLI, schema, migrations,
+and config. It is used only for the one-shot `migrate` service.
+
 The API and worker Dockerfiles use filtered production installs rather than
 `pnpm deploy`. This is intentional: pnpm 10 requires injected workspace
 packages for deploy, which changes the local install layout and weakens the
@@ -346,11 +407,13 @@ source-and-watch workflow. See `docs/architecture.md` for the full rationale.
 
 ## CI
 
-The GitHub Actions workflow has two jobs:
+The GitHub Actions workflow has three jobs:
 
 1. `quality` installs with a frozen lockfile and runs lint, typecheck, tests,
    and the full build.
-2. `stack` builds all images, starts Compose with `--wait`, probes the gateway,
+2. `integration` starts a PostGIS service container and runs the database
+   integration suite against real PostGIS.
+3. `stack` builds all images, starts Compose with `--wait`, probes the gateway,
    and tears the stack down. Logs are printed when the probe fails.
 
 The workflow requires no repository secrets. It runs on pushes to `main`, pull
@@ -388,18 +451,53 @@ The response body identifies the failing dependency. Common causes are a
 missing container, a changed host port, or a database volume created before
 PostGIS was enabled.
 
+### A migration fails
+
+Check the one-shot service and the migration status:
+
+```bash
+docker compose logs migrate
+pnpm db:status
+docker compose exec postgres psql -U disastermap -d disastermap -c "SELECT postgis_version();"
+```
+
+Extension creation can require elevated privileges. Use a migration role with
+the required rights, and do not edit migrations that have already been applied.
+Add a new migration instead.
+
 ### PostGIS is missing
 
-Init scripts run only for an empty volume. For a disposable local setup:
+The Prisma migrations run `CREATE EXTENSION IF NOT EXISTS postgis`, so apply
+them first:
+
+```bash
+pnpm db:deploy
+```
+
+The init scripts run only for an empty volume. For a disposable local setup
+where the extension is still absent:
 
 ```bash
 docker compose down -v
 docker compose up -d postgres
+pnpm db:deploy
 ```
 
-For a volume with data, install the extension manually as a superuser or add a
-real migration. Do not delete data to fix an environment issue without checking
-first.
+For a volume with data, install the extension manually as a superuser. Do not
+delete data to fix an environment issue without checking first.
+
+### Integration tests cannot create the test database
+
+The test setup needs `CREATEDB` for the configured user, or a pre-created
+database supplied through `TEST_DATABASE_URL`:
+
+```bash
+docker compose exec postgres createdb -U disastermap disastermap_test
+pnpm test:integration
+```
+
+If the schema is stale from an older branch, drop the test database and rerun
+the suite. Never point `TEST_DATABASE_URL` at a database with real data.
 
 ### Nginx returns 502
 
@@ -435,9 +533,10 @@ to have completed.
 
 ### pnpm reports ignored build scripts
 
-The root manifest allows the required `esbuild` and `sharp` build scripts. If a
-new dependency needs a postinstall step, add it to `pnpm.onlyBuiltDependencies`
-in the root `package.json` after reviewing what the script does.
+The root manifest allows the required `@prisma/engines`, `prisma`, `esbuild`,
+and `sharp` build scripts. If a new dependency needs a postinstall step, add it
+to `pnpm.onlyBuiltDependencies` in the root `package.json` after reviewing what
+the script does.
 
 ## Verification record
 
@@ -448,9 +547,12 @@ Host tooling:
 - Node `24.22.1`, pnpm `10.28.0`, Docker `27.2.0`, Compose `2.29.2`.
 - `pnpm install` completed and produced a lockfile.
 - `pnpm lint` passed with Biome.
-- `pnpm typecheck` passed for all eight code projects.
-- `pnpm test` passed 33 tests across config, shared, database, redis, API, and
-  worker.
+- `pnpm typecheck` passed for all code projects.
+- `pnpm test` passed 40 unit tests across config, shared, database, redis, API,
+  and worker.
+- `pnpm test:integration` passed 17 tests against a real PostGIS database,
+  including automatic test database creation, migration application, GiST
+  index checks, and all spatial query cases.
 - `pnpm build` produced the Next standalone build and the compiled API, worker,
   and package output.
 
@@ -461,14 +563,17 @@ Runtime:
 - Worker readiness returned `200` on the host.
 - The standalone Next server returned `200` for `/healthz`, rendered the
   readiness report, and served its CSS chunk.
-- All three Docker images built successfully.
-- `docker compose up -d --wait` reported every service healthy.
+- All four Docker images built successfully: api, worker, web, and migrate.
+- `docker compose up -d --wait` reported every long-running service healthy;
+  the one-shot migrate service exited with code 0.
 - Through Nginx: status page `200`, `/api/v1/meta` `200`, `/health/ready` `200`,
   `/healthz` `200`, and `/nginx-health` `200`.
 - Nginx configuration passed `nginx -t`.
 - API and worker containers ran as `production`, UID `1000`; TypeScript was
-  absent from the API runtime.
+  absent from the API runtime and `@prisma/client` resolved from the database
+  package.
 - Security headers appeared once and Nginx forwarded a request ID.
+- The PostGIS schema contained three GiST indexes after the Compose migration.
 
 The verification run used host ports 3400, 3401, 3402, and 8480 because ports
 3000 and 3001 were occupied by unrelated processes on the verification machine.

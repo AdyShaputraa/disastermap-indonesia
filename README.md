@@ -1,8 +1,9 @@
 # DisasterMap Indonesia
 
-Monorepo for the DisasterMap Indonesia platform. This scaffold establishes the
-runtime foundation only: workspace tooling, services, data stores, gateway,
-environment validation, CI, and documentation. Business features are not
+Monorepo for the DisasterMap Indonesia platform. It currently provides the
+runtime foundation and the PostGIS database layer: workspace tooling, services,
+Prisma schema and migrations, spatial query services, gateway, environment
+validation, CI, and documentation. HTTP endpoints for disaster features are not
 implemented yet.
 
 The current frontend is an operator status page. It reads the API readiness
@@ -10,14 +11,14 @@ endpoint and reports PostgreSQL, PostGIS, and Redis health.
 
 ## Stack
 
-| Layer    | Technology                  | Default host port |
-| -------- | --------------------------- | ----------------- |
-| Gateway  | Nginx 1.30                  | 8080              |
-| Frontend | Next.js 16, React 19        | 3000              |
-| API      | Express 5, Node.js 24       | 3001              |
-| Worker   | Node.js 24                  | 3002 (health)     |
-| Database | PostgreSQL 17 + PostGIS 3.6 | 5432              |
-| Cache    | Redis 8                     | 6379              |
+| Layer    | Technology                             | Default host port |
+| -------- | -------------------------------------- | ----------------- |
+| Gateway  | Nginx 1.30                             | 8080              |
+| Frontend | Next.js 16, React 19                   | 3000              |
+| API      | Express 5, Node.js 24                  | 3001              |
+| Worker   | Node.js 24                             | 3002 (health)     |
+| Database | PostgreSQL 17 + PostGIS 3.6 + Prisma 7 | 5432              |
+| Cache    | Redis 8                                | 6379              |
 
 TypeScript is shared across every package. Environment variables are parsed
 with Zod. Docker Compose runs the complete stack; pnpm runs the same apps and
@@ -33,16 +34,17 @@ disastermap/
 │   └── worker/              Long-running worker and health server
 ├── packages/
 │   ├── config/              Zod env schemas, env-file loading, validation
-│   ├── database/            pg pool, PostgreSQL and PostGIS checks
+│   ├── database/            Prisma schema, migrations, spatial queries, pg pool
 │   ├── logger/              pino logger factory
 │   ├── redis/               ioredis client and ping check
 │   └── shared/              Health contracts, constants, shared types
 ├── infra/
-│   ├── docker/              Dockerfiles for api, worker, and web
+│   ├── docker/              Dockerfiles for api, worker, web, and migrations
 │   ├── nginx/               Gateway configuration
 │   └── postgres/init/       First-boot extensions (PostGIS, pgcrypto)
 ├── docs/
 │   ├── architecture.md      Service topology, decisions, operational model
+│   ├── database.md          Spatial schema, migrations, query services
 │   └── development.md       Daily workflow, conventions, troubleshooting
 ├── compose.yaml
 └── .github/workflows/ci.yml
@@ -61,7 +63,9 @@ docker compose ps
 
 On PowerShell, use `Copy-Item .env.example .env` instead of `cp`.
 
-Wait for every service to report `healthy`, then open:
+The one-shot `migrate` service applies Prisma migrations before the API and
+worker start. `docker compose ps -a` shows it as exited with code 0. Wait for
+every long-running service to report `healthy`, then open:
 
 | URL                                | Purpose                     |
 | ---------------------------------- | --------------------------- |
@@ -96,8 +100,12 @@ Requirements: Node.js 24 and pnpm 10.28.
 cp .env.example .env
 pnpm install
 docker compose up -d postgres redis
+pnpm db:deploy
 pnpm dev
 ```
+
+`pnpm db:deploy` applies the PostGIS schema to the development database. The
+Docker stack applies the same migrations automatically.
 
 `pnpm dev` builds the shared packages once, then starts the package watchers,
 API on port 3001, worker health server on port 3002, and Next.js on port 3000.
@@ -116,21 +124,26 @@ The individual scripts assume `pnpm build:packages` has run at least once.
 
 ## Common commands
 
-| Command            | Purpose                                              |
-| ------------------ | ---------------------------------------------------- |
-| `pnpm dev`         | Build packages, then run all dev servers in parallel |
-| `pnpm build`       | Build every package and app in dependency order      |
-| `pnpm typecheck`   | Build packages, then typecheck every workspace       |
-| `pnpm test`        | Build packages, then run Vitest suites               |
-| `pnpm lint`        | Biome lint and format check                          |
-| `pnpm lint:fix`    | Apply safe Biome fixes                               |
-| `pnpm format`      | Format files with Biome                              |
-| `pnpm clean`       | Remove workspace build output                        |
-| `pnpm infra:up`    | Start only Postgres and Redis                        |
-| `pnpm db:psql`     | Open psql in the Postgres container                  |
-| `pnpm redis:cli`   | Open redis-cli in the Redis container                |
-| `pnpm docker:up`   | Rebuild and start the full stack                     |
-| `pnpm docker:logs` | Follow logs from all containers                      |
+| Command                 | Purpose                                               |
+| ----------------------- | ----------------------------------------------------- |
+| `pnpm dev`              | Build packages, then run all dev servers in parallel  |
+| `pnpm build`            | Build every package and app in dependency order       |
+| `pnpm typecheck`        | Build packages, then typecheck every workspace        |
+| `pnpm test`             | Build packages, then run unit tests                   |
+| `pnpm test:integration` | Run PostGIS integration tests against a real database |
+| `pnpm db:deploy`        | Apply pending Prisma migrations                       |
+| `pnpm db:migrate`       | Create or apply a development migration               |
+| `pnpm db:status`        | Show migration status                                 |
+| `pnpm db:studio`        | Open Prisma Studio                                    |
+| `pnpm lint`             | Biome lint and format check                           |
+| `pnpm lint:fix`         | Apply safe Biome fixes                                |
+| `pnpm format`           | Format files with Biome                               |
+| `pnpm clean`            | Remove workspace build output                         |
+| `pnpm infra:up`         | Start only Postgres and Redis                         |
+| `pnpm db:psql`          | Open psql in the Postgres container                   |
+| `pnpm redis:cli`        | Open redis-cli in the Redis container                 |
+| `pnpm docker:up`        | Rebuild and start the full stack                      |
+| `pnpm docker:logs`      | Follow logs from all containers                       |
 
 ## Configuration
 
@@ -164,13 +177,33 @@ Compose uses readiness for API and worker healthchecks, web liveness for the
 web healthcheck, and `/nginx-health` for Nginx. Startup order is enforced with
 `depends_on` health conditions.
 
+## Database and spatial layer
+
+The database package defines three PostGIS-backed models: facilities,
+administrative areas, and risk zones. Facilities use `geography(Point,4326)`;
+polygon boundaries use `geometry(MultiPolygon,4326)`. Each spatial column has a
+GiST index.
+
+Spatial operations are exposed through `SpatialQueryService`:
+
+- radius search for active facilities;
+- nearest facility;
+- administrative area intersection;
+- risk-zone intersection.
+
+All values are parameterized, and results are returned as typed GeoJSON feature
+collections. See [Database and spatial layer](docs/database.md) for schema
+details, commands, query examples, and integration test setup.
+
 ## CI
 
-`.github/workflows/ci.yml` runs two jobs:
+`.github/workflows/ci.yml` runs three jobs:
 
 1. **Quality:** installs with a frozen lockfile, then runs lint, typecheck,
    tests, and a full workspace build.
-2. **Stack:** builds all Docker images, starts the Compose stack with
+2. **Integration:** starts a PostGIS service container, applies migrations, and
+   runs the database integration suite against real PostGIS.
+3. **Stack:** builds all Docker images, starts the Compose stack with
    `--wait`, probes the gateway and readiness endpoints, prints logs on
    failure, and always tears the stack down.
 
@@ -179,15 +212,18 @@ and manual dispatch.
 
 ## Scope
 
-Implemented: workspace, services, shared packages, data stores, gateway,
-environment validation, health checks, logging, CI, and docs.
+Implemented: workspace, services, shared packages, PostGIS schema and
+migrations, GeoJSON serializers, spatial query services, gateway, environment
+validation, health checks, logging, CI, and docs.
 
-Not implemented: domain schema and migrations, authentication, map rendering,
-ingest pipelines, job consumers, and any disaster data features. The status
-page is a diagnostic surface for this scaffold, not a final product design. It
-documents the scope instead of presenting placeholder product content.
+Not implemented: HTTP endpoints for spatial queries, data ingestion, write
+services, authentication, map rendering, job consumers, and disaster product
+features. The status page is a diagnostic surface for this scaffold, not a
+final product design. It documents the scope instead of presenting placeholder
+product content.
 
 ## Documentation
 
 - [Architecture](docs/architecture.md)
+- [Database and spatial layer](docs/database.md)
 - [Development workflow](docs/development.md)
