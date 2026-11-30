@@ -1,0 +1,193 @@
+# DisasterMap Indonesia
+
+Monorepo for the DisasterMap Indonesia platform. This scaffold establishes the
+runtime foundation only: workspace tooling, services, data stores, gateway,
+environment validation, CI, and documentation. Business features are not
+implemented yet.
+
+The current frontend is an operator status page. It reads the API readiness
+endpoint and reports PostgreSQL, PostGIS, and Redis health.
+
+## Stack
+
+| Layer    | Technology                  | Default host port |
+| -------- | --------------------------- | ----------------- |
+| Gateway  | Nginx 1.30                  | 8080              |
+| Frontend | Next.js 16, React 19        | 3000              |
+| API      | Express 5, Node.js 24       | 3001              |
+| Worker   | Node.js 24                  | 3002 (health)     |
+| Database | PostgreSQL 17 + PostGIS 3.6 | 5432              |
+| Cache    | Redis 8                     | 6379              |
+
+TypeScript is shared across every package. Environment variables are parsed
+with Zod. Docker Compose runs the complete stack; pnpm runs the same apps and
+packages directly on the host.
+
+## Repository layout
+
+```text
+disastermap/
+├── apps/
+│   ├── api/                 Express API, health probes, request logging
+│   ├── web/                 Next.js frontend and readiness page
+│   └── worker/              Long-running worker and health server
+├── packages/
+│   ├── config/              Zod env schemas, env-file loading, validation
+│   ├── database/            pg pool, PostgreSQL and PostGIS checks
+│   ├── logger/              pino logger factory
+│   ├── redis/               ioredis client and ping check
+│   └── shared/              Health contracts, constants, shared types
+├── infra/
+│   ├── docker/              Dockerfiles for api, worker, and web
+│   ├── nginx/               Gateway configuration
+│   └── postgres/init/       First-boot extensions (PostGIS, pgcrypto)
+├── docs/
+│   ├── architecture.md      Service topology, decisions, operational model
+│   └── development.md       Daily workflow, conventions, troubleshooting
+├── compose.yaml
+└── .github/workflows/ci.yml
+```
+
+## Quick start with Docker
+
+Requirements: Docker with Compose v2. Node and pnpm are not needed for this
+path.
+
+```bash
+cp .env.example .env
+docker compose up -d --build
+docker compose ps
+```
+
+On PowerShell, use `Copy-Item .env.example .env` instead of `cp`.
+
+Wait for every service to report `healthy`, then open:
+
+| URL                                | Purpose                     |
+| ---------------------------------- | --------------------------- |
+| http://localhost:8080              | Status page through Nginx   |
+| http://localhost:8080/api/v1/meta  | API metadata through Nginx  |
+| http://localhost:8080/health/ready | API readiness through Nginx |
+| http://localhost:8080/healthz      | Web liveness through Nginx  |
+| http://localhost:3001/health/ready | API readiness, direct       |
+| http://localhost:3002/health/ready | Worker readiness, direct    |
+
+Shut down without deleting data:
+
+```bash
+docker compose down
+```
+
+Delete containers and the Postgres and Redis volumes:
+
+```bash
+docker compose down -v
+```
+
+If a default host port is already in use, change `API_PORT`, `WEB_PORT`,
+`WORKER_HEALTH_PORT`, `POSTGRES_PORT`, `REDIS_PORT`, or `HTTP_PORT` in `.env`
+before starting. Container ports stay fixed.
+
+## Local development
+
+Requirements: Node.js 24 and pnpm 10.28.
+
+```bash
+cp .env.example .env
+pnpm install
+docker compose up -d postgres redis
+pnpm dev
+```
+
+`pnpm dev` builds the shared packages once, then starts the package watchers,
+API on port 3001, worker health server on port 3002, and Next.js on port 3000.
+The API and worker load the root `.env`. Next.js loads its own
+`apps/web/.env.local` if present and otherwise uses safe local defaults.
+
+To run only one service:
+
+```bash
+pnpm dev:api
+pnpm dev:web
+pnpm dev:worker
+```
+
+The individual scripts assume `pnpm build:packages` has run at least once.
+
+## Common commands
+
+| Command            | Purpose                                              |
+| ------------------ | ---------------------------------------------------- |
+| `pnpm dev`         | Build packages, then run all dev servers in parallel |
+| `pnpm build`       | Build every package and app in dependency order      |
+| `pnpm typecheck`   | Build packages, then typecheck every workspace       |
+| `pnpm test`        | Build packages, then run Vitest suites               |
+| `pnpm lint`        | Biome lint and format check                          |
+| `pnpm lint:fix`    | Apply safe Biome fixes                               |
+| `pnpm format`      | Format files with Biome                              |
+| `pnpm clean`       | Remove workspace build output                        |
+| `pnpm infra:up`    | Start only Postgres and Redis                        |
+| `pnpm db:psql`     | Open psql in the Postgres container                  |
+| `pnpm redis:cli`   | Open redis-cli in the Redis container                |
+| `pnpm docker:up`   | Rebuild and start the full stack                     |
+| `pnpm docker:logs` | Follow logs from all containers                      |
+
+## Configuration
+
+Copy `.env.example` to `.env`. The API and worker validate the file at startup
+and exit with a readable error listing every invalid variable. The web app
+validates its environment in `instrumentation.ts` and on the first server
+render.
+
+Required variables for the API and worker:
+
+- `DATABASE_URL`, a `postgres://` or `postgresql://` URL.
+- `REDIS_URL`, a `redis://` or `rediss://` URL.
+
+Everything else has a development default. See `docs/development.md` for the
+full variable reference and for the difference between host ports and container
+ports.
+
+Do not commit `.env`. Use `.env.example` as the shared template.
+
+## Health model
+
+- `/health/live` reports process liveness only.
+- `/health/ready` checks PostgreSQL connectivity, the PostGIS extension, and
+  Redis PING. It returns `200` when all checks pass and `503` otherwise.
+- The API also exposes `/health` as an alias for readiness.
+- The worker exposes `/health/live` and `/health/ready` on port 3002.
+- The web app exposes `/healthz` for liveness.
+- Nginx exposes `/nginx-health`.
+
+Compose uses readiness for API and worker healthchecks, web liveness for the
+web healthcheck, and `/nginx-health` for Nginx. Startup order is enforced with
+`depends_on` health conditions.
+
+## CI
+
+`.github/workflows/ci.yml` runs two jobs:
+
+1. **Quality:** installs with a frozen lockfile, then runs lint, typecheck,
+   tests, and a full workspace build.
+2. **Stack:** builds all Docker images, starts the Compose stack with
+   `--wait`, probes the gateway and readiness endpoints, prints logs on
+   failure, and always tears the stack down.
+
+No secrets are required. The workflow runs on pushes to `main`, pull requests,
+and manual dispatch.
+
+## Scope
+
+Implemented: workspace, services, shared packages, data stores, gateway,
+environment validation, health checks, logging, CI, and docs.
+
+Not implemented: domain schema and migrations, authentication, map rendering,
+ingest pipelines, job consumers, and any disaster data features. The status
+page is a diagnostic surface for this scaffold, not a final product design. It
+documents the scope instead of presenting placeholder product content.
+
+## Documentation
+
+- [Architecture](docs/architecture.md)
+- [Development workflow](docs/development.md)

@@ -1,0 +1,339 @@
+# Architecture
+
+This document describes the runtime foundation established for DisasterMap
+Indonesia. It covers the service topology, package boundaries, request flow,
+health model, environment validation, and the constraints that come with the
+current scaffold.
+
+## Goals and non-goals
+
+Goals of this scaffold:
+
+- one install command and one lockfile for all JavaScript and TypeScript code;
+- independently deployable web, API, and worker processes;
+- shared contracts and infrastructure clients without copy and paste;
+- a local stack that is close to the container topology used in CI;
+- fail-fast configuration and machine-readable health endpoints;
+- a CI pipeline that proves the stack starts, not only that it compiles.
+
+Non-goals for this stage:
+
+- domain modelling, database migrations, or seed data;
+- authentication, authorization, or public API surface;
+- map rendering, spatial features, or ingest jobs;
+- production hardening such as TLS, secret management, backups, or autoscaling.
+
+## Container topology
+
+```mermaid
+flowchart LR
+  browser[Browser] -->|HTTP :8080| nginx[Nginx gateway]
+
+  nginx -->|"/"| web["Next.js web\n:3000"]
+  nginx -->|"/api/*"| api["Express API\n:3001"]
+  nginx -->|"/health/*"| api
+
+  web -->|"server-side readiness fetch"| api
+
+  api --> postgres[("PostgreSQL 17\n+ PostGIS 3.6")]
+  api --> redis[("Redis 8")]
+  worker["Worker\n:3002 health"] --> postgres
+  worker --> redis
+```
+
+All services share the Compose network `disastermap`. Only Nginx, the web
+container, the API container, the worker health port, Postgres, and Redis are
+published to the host. The API and web containers talk to each other by service
+name.
+
+## Services
+
+| Service    | Responsibility                                             | Runtime              | Container port | Host port |
+| ---------- | ---------------------------------------------------------- | -------------------- | -------------- | --------- |
+| `nginx`    | Browser entry point, routing, gateway headers, request IDs | nginx 1.30           | 80             | 8080      |
+| `web`      | Server-rendered operator status page                       | Next.js 16, React 19 | 3000           | 3000      |
+| `api`      | HTTP API, readiness aggregation, request logging           | Express 5, Node 24   | 3001           | 3001      |
+| `worker`   | Long-running process boundary and health server            | Node 24              | 3002           | 3002      |
+| `postgres` | Relational store with PostGIS                              | PostgreSQL 17        | 5432           | 5432      |
+| `redis`    | Cache and future job backend                               | Redis 8              | 6379           | 6379      |
+
+Host ports are configurable in `.env`. Container ports are fixed in Compose so
+that host-side port changes cannot make a container listen on the wrong port.
+
+## Package graph
+
+```text
+@disastermap/shared
+  ├── @disastermap/database
+  ├── @disastermap/redis
+  ├── @disastermap/api
+  ├── @disastermap/worker
+  └── @disastermap/web
+
+@disastermap/logger
+  ├── @disastermap/api
+  └── @disastermap/worker
+
+@disastermap/config
+  ├── @disastermap/api
+  ├── @disastermap/worker
+  └── @disastermap/web
+       via /schemas and /validate subpaths
+```
+
+Packages are compiled to `dist` with TypeScript and consumed through their
+package exports. No app imports another app. No app imports package source
+files directly.
+
+`@disastermap/config` has two entry points on purpose:
+
+- `/schemas` contains only Zod schemas.
+- `/validate` contains the generic `parseEnv` helper and imports Zod types only.
+- The root entry also exports `loadEnvFile` and `findWorkspaceRoot`, which use
+  `node:fs` and `dotenv`.
+
+The web app imports `/schemas` and `/validate`. That keeps filesystem code out
+of the Next server bundle. Importing the root entry from a server component
+made Turbopack trace the entire repository, which would have inflated the
+standalone image.
+
+## Request flow
+
+### Status page through the gateway
+
+1. The browser requests `/` from Nginx on port 8080.
+2. Nginx proxies the request to `web:3000`.
+3. The Next server component calls `http://api:3001/health/ready` with a 2.5
+   second timeout.
+4. The API runs three probes in parallel: PostgreSQL, PostGIS, and Redis.
+5. The page renders the resulting report. A failing probe produces `degraded`
+   readiness, not a crashed page.
+6. If the API cannot be reached at all, the page renders an explicit
+   unreachable state with the error message.
+
+### API through the gateway
+
+1. Nginx matches `/api/` and proxies to `api:3001` without rewriting the path.
+2. Nginx supplies `X-Request-Id` using `$request_id`.
+3. The API accepts the header if it matches the allowed request ID pattern, or
+   generates a UUID when called directly.
+4. pino-http logs the request with method, URL, status, and response time.
+5. The API returns JSON. Errors use a consistent envelope with `code`,
+   `message`, and `requestId`.
+
+Nginx generates its own request ID at the edge and forwards it. A client-supplied
+`X-Request-Id` is intentionally not trusted at the edge. Direct calls to the API
+can supply one, which is useful for local debugging.
+
+### Nginx routing
+
+| Location        | Upstream   | Notes                                 |
+| --------------- | ---------- | ------------------------------------- |
+| `/nginx-health` | none       | Local 200 response                    |
+| `/api/`         | `api:3001` | Preserves the full path               |
+| `/health/`      | `api:3001` | Readiness and liveness                |
+| `= /health`     | `api:3001` | Readiness alias                       |
+| `/`             | `web:3000` | Includes `/healthz` and static assets |
+
+Nginx uses `resolver 127.0.0.11` and variables in `proxy_pass`. Service names
+are resolved at request time, so restarting or replacing a container does not
+require reloading Nginx. This only works inside Docker. The Nginx configuration
+is not intended to run on a bare host without adjusting the resolver and
+upstream names.
+
+## Health model
+
+| Endpoint               | Checks                           | Failure response            |
+| ---------------------- | -------------------------------- | --------------------------- |
+| API `/health/live`     | Process is serving requests      | Never fails while listening |
+| API `/health/ready`    | PostgreSQL, PostGIS, Redis       | `503` with per-check status |
+| API `/health`          | Alias for readiness              | `503` with per-check status |
+| Worker `/health/live`  | Process is serving requests      | Never fails while listening |
+| Worker `/health/ready` | PostgreSQL, PostGIS, Redis       | `503` with per-check status |
+| Web `/healthz`         | Process is serving requests      | Never fails while listening |
+| Nginx `/nginx-health`  | Nginx worker is serving requests | Connection failure          |
+
+Each dependency check is wrapped by `runCheck` in `@disastermap/shared`. A
+check reports `status`, `latencyMs`, an optional `detail`, and an optional
+`error`. Checks time out after 2 seconds by default. The API runs them in
+parallel, so readiness latency is bounded by the slowest check rather than the
+sum.
+
+The response contract:
+
+```json
+{
+  "status": "ok",
+  "service": "disastermap-api",
+  "version": "0.1.0",
+  "timestamp": "2026-11-30T14:28:16.582Z",
+  "uptimeSeconds": 28,
+  "checks": {
+    "database": {
+      "status": "up",
+      "latencyMs": 1,
+      "detail": "PostgreSQL 17.11"
+    },
+    "postgis": {
+      "status": "up",
+      "latencyMs": 1,
+      "detail": "PostGIS 3.6 USE_GEOS=1 USE_PROJ=1 USE_STATS=1"
+    },
+    "redis": {
+      "status": "up",
+      "latencyMs": 1,
+      "detail": "PING PONG"
+    }
+  }
+}
+```
+
+Compose uses readiness for the API and worker healthchecks. The web healthcheck
+uses liveness so that an API outage does not restart a healthy web container.
+Nginx starts only after the API and web are healthy.
+
+## Startup and shutdown
+
+Compose startup order:
+
+1. Postgres and Redis start and pass their native healthchecks.
+2. API and worker start, bind their health servers, and begin reporting
+   readiness. Neither process blocks startup on a database connection.
+3. The web container starts after the API is healthy.
+4. Nginx starts after the API and web are healthy.
+
+API and worker handle `SIGTERM` and `SIGINT`. They stop accepting connections,
+close the Postgres pool and Redis client, and exit. A 10 second timer forces
+exit if a client does not close cleanly. Compose uses `init: true` so that
+signal forwarding and child reaping are handled by a small init process.
+
+If Postgres or Redis is unavailable, the API and worker still start. Readiness
+returns `503`, and Compose keeps the stack in a starting state until the
+dependency recovers. This is deliberate: the processes expose their own
+failure state instead of crash-looping and hiding it.
+
+## Environment validation
+
+Configuration is validated at process boundaries:
+
+| Process | Validation point                                  | Behaviour on failure            |
+| ------- | ------------------------------------------------- | ------------------------------- |
+| API     | `src/index.ts` before app creation                | Logs a readable error and exits |
+| Worker  | `src/index.ts` before health server               | Logs a readable error and exits |
+| Web     | `instrumentation.ts` and first `getWebEnv()` call | Startup error or error boundary |
+
+API and worker load the workspace root `.env` if present. Variables already set
+in the process environment take precedence. Compose supplies variables
+explicitly, so container configuration does not depend on a mounted `.env`.
+
+Zod schemas infer the TypeScript types. Adding an environment variable means
+changing one schema, adding it to `.env.example`, and, if Compose needs a
+different value inside the network, adding it to `compose.yaml`.
+
+## Data stores
+
+Postgres uses the `postgis/postgis:17-3.6-alpine` image. The init directory is
+mounted at `/docker-entrypoint-initdb.d`, and `001-extensions.sql` enables
+PostGIS and pgcrypto. Init scripts run only when the data volume is empty.
+
+There is no application schema and no migration runner yet. That is deliberate
+for this scaffold. Before the first domain table is added, add a migration tool
+and a one-shot migration service, then make the API and worker depend on its
+successful completion. Do not rely on `docker-entrypoint-initdb.d` for schema
+changes; it will not rerun on an existing volume.
+
+Redis runs with append-only persistence and a periodic snapshot. There is no
+password or TLS in local Compose. Both Postgres and Redis are published to the
+host for developer convenience. Remove those port mappings before exposing the
+stack outside a development machine.
+
+## Security posture
+
+Implemented:
+
+- custom images run as the unprivileged `node` user;
+- the API disables `X-Powered-By` and applies Helmet;
+- CORS is an explicit allowlist and is not needed for the browser-to-gateway
+  path because Nginx serves the web app and API on the same origin;
+- Nginx hides upstream duplicates of security headers and sets one canonical
+  set;
+- Nginx hides its version with `server_tokens off`;
+- request IDs are validated before reuse;
+- `.env` is ignored by git and excluded from Docker build contexts.
+
+Not implemented:
+
+- TLS termination;
+- authentication or authorization;
+- rate limiting;
+- secret management;
+- network policies beyond the Compose bridge;
+- image scanning or SBOM generation.
+
+The stack is a development foundation. Do not expose the published ports to an
+untrusted network.
+
+## Image build strategy
+
+The API and worker images use three stages:
+
+1. A manifests stage copies only workspace manifests and the lockfile, so
+   dependency installation is cached independently of source changes.
+2. A build stage performs a frozen full install and builds the target app plus
+   its workspace dependencies.
+3. A production dependency stage performs a filtered install with `--prod` for
+   the target app only.
+
+The runtime stage copies the production dependency tree, package manifests,
+package `node_modules` links, and the built `dist` directories. It does not
+include TypeScript or other root dev dependencies. This approach avoids
+`pnpm deploy`, which in pnpm 10 requires injected workspace packages and would
+change the local development layout.
+
+The web image uses Next.js `output: "standalone"`. The build copies the
+standalone server, static chunks, and public files into the runtime image. A
+small postbuild script also copies static assets into the standalone directory
+so `pnpm --filter @disastermap/web start` runs the same server locally.
+
+## Observability
+
+The API and worker use pino with ISO timestamps and a service base field.
+Production logs are JSON. Development logs use pino-pretty. Authorization and
+cookie headers, passwords, and tokens are redacted.
+
+Request IDs appear in API responses, Nginx access logs, and API logs. The health
+endpoints expose versions, uptime, per-dependency latency, and dependency
+versions.
+
+No metrics, tracing, or alerting are included. The health endpoints are ready
+to be wired to an uptime monitor or orchestrator probe.
+
+## Design decisions
+
+| Decision                                   | Reason                                                               |
+| ------------------------------------------ | -------------------------------------------------------------------- |
+| pnpm workspace with compiled packages      | One lockfile, explicit build order, no deep imports between apps     |
+| Node ESM with `NodeNext` resolution        | Matches the Node 24 runtime and keeps relative imports explicit      |
+| Zod schemas in a shared package            | One definition for validation, defaults, and inferred types          |
+| Split config subpaths for the web app      | Avoids bundling filesystem and dotenv code into Next                 |
+| Shared health contract                     | API, worker, and web agree on the payload without duplication        |
+| Nginx as the only browser entry            | Same-origin web and API, simpler CORS, one place for gateway headers |
+| Readiness checks in parallel with timeouts | Bounded probe latency and useful failure detail                      |
+| PostGIS enabled by init SQL                | Deterministic local setup without a migration framework              |
+| Filtered production installs in images     | Smaller images without changing local install semantics              |
+| Next standalone output                     | Small self-contained web runtime image                               |
+| Biome for lint and format                  | One fast tool with one configuration; no ESLint/Prettier split       |
+| Vitest for tests                           | Fast TypeScript tests with no extra transform setup                  |
+
+## Next architectural steps
+
+Before adding domain features:
+
+1. Choose and add a migration tool, with a one-shot Compose migration service.
+2. Define the domain schema and spatial indexes.
+3. Add authentication and a browser-safe session model.
+4. Add queue consumers to the worker, likely BullMQ on the existing Redis
+   connection, with separate queue names per job family.
+5. Add structured health and metrics coverage for queue lag and worker
+   throughput.
+6. Add TLS and secret management before any non-local deployment.
