@@ -38,6 +38,7 @@ export function createHealthRouter(options: HealthRouterOptions): Router {
   }
 
   router.get('/live', (_req, res) => {
+    res.set('Cache-Control', 'no-store');
     res.json(
       buildLivenessReport({
         service: options.service,
@@ -49,11 +50,13 @@ export function createHealthRouter(options: HealthRouterOptions): Router {
 
   router.get('/ready', async (_req, res) => {
     const report = await readiness();
+    res.set('Cache-Control', 'no-store');
     res.status(healthHttpStatus(report)).json(report);
   });
 
   router.get('/', async (_req, res) => {
     const report = await readiness();
+    res.set('Cache-Control', 'no-store');
     res.status(healthHttpStatus(report)).json(report);
   });
 

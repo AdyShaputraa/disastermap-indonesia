@@ -6,9 +6,11 @@ import type { Logger } from 'pino';
 import { pinoHttp } from 'pino-http';
 import type { HealthChecks } from './checks.js';
 import { createErrorHandler, notFoundHandler } from './middleware/errors.js';
+import { createRateLimiter, type RateLimitOptions } from './middleware/rate-limit.js';
 import { requestId } from './middleware/request-id.js';
 import { createHealthRouter } from './routes/health.js';
 import { createV1Router } from './routes/v1.js';
+import type { DisasterService } from './services/disaster-service.js';
 
 export interface AppDependencies {
   logger: Logger;
@@ -16,11 +18,14 @@ export interface AppDependencies {
   version: string;
   environment: string;
   corsOrigins: string[];
-  trustProxy: boolean;
+  trustProxy: boolean | number;
   exposeErrors: boolean;
   startedAt: number;
   healthTimeoutMs: number;
   checks: HealthChecks;
+  disaster?: DisasterService;
+  rateLimit?: RateLimitOptions;
+  cacheMaxAgeSeconds?: number;
 }
 
 export function createApp(deps: AppDependencies): express.Express {
@@ -28,7 +33,9 @@ export function createApp(deps: AppDependencies): express.Express {
   const allowAnyOrigin = deps.corsOrigins.includes('*');
 
   app.disable('x-powered-by');
-  app.set('trust proxy', deps.trustProxy);
+  // `true` means one trusted proxy hop (Nginx). Use a number for a longer
+  // trusted chain, or false when clients connect directly.
+  app.set('trust proxy', deps.trustProxy === true ? 1 : deps.trustProxy);
 
   app.use(requestId());
   app.use(
@@ -53,9 +60,24 @@ export function createApp(deps: AppDependencies): express.Express {
       credentials: false,
       methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
       allowedHeaders: ['Content-Type', 'Authorization', REQUEST_ID_HEADER],
-      exposedHeaders: [REQUEST_ID_HEADER],
+      exposedHeaders: [
+        REQUEST_ID_HEADER,
+        'RateLimit-Limit',
+        'RateLimit-Remaining',
+        'RateLimit-Reset',
+        'Retry-After',
+      ],
       maxAge: 86_400,
     }),
+  );
+  app.use(
+    createRateLimiter(
+      deps.rateLimit ?? {
+        enabled: false,
+        windowMs: 60_000,
+        max: 300,
+      },
+    ),
   );
   app.use(express.json({ limit: '1mb', type: ['application/json', 'application/*+json'] }));
   app.use(express.urlencoded({ extended: false, limit: '1mb' }));
@@ -91,6 +113,10 @@ export function createApp(deps: AppDependencies): express.Express {
       version: deps.version,
       environment: deps.environment,
       startedAt: deps.startedAt,
+      ...(deps.cacheMaxAgeSeconds === undefined
+        ? {}
+        : { cacheMaxAgeSeconds: deps.cacheMaxAgeSeconds }),
+      ...(deps.disaster ? { disaster: deps.disaster } : {}),
     }),
   );
 

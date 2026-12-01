@@ -323,17 +323,22 @@ describe('ingestion pipeline', () => {
       bmkg: { adapter: failingAdapter, rateLimitMs: 0, cacheTtlSeconds: 60 },
     });
 
-    const result = await pipeline.run('bmkg');
+    const first = await pipeline.run('bmkg');
+    const second = await pipeline.run('bmkg');
 
-    expect(result.status).toBe('failed');
-    expect(result.error).toBe('provider down');
+    expect(first.status).toBe('failed');
+    expect(second.status).toBe('failed');
+    expect(second.error).toBe('provider down');
 
-    const run = await prisma.ingestionRun.findFirst({ where: { provider: 'BMKG' } });
+    const run = await prisma.ingestionRun.findFirst({
+      where: { provider: 'BMKG' },
+      orderBy: { startedAt: 'desc' },
+    });
     const health = await new ProviderHealthService(prisma).get('bmkg');
 
     expect(run?.status).toBe('FAILED');
     expect(health.status).toBe('unhealthy');
-    expect(health.consecutiveFailures).toBe(1);
+    expect(health.consecutiveFailures).toBe(2);
     expect(health.lastError).toBe('provider down');
   });
 

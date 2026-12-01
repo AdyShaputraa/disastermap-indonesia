@@ -5,10 +5,12 @@ import {
   closeDatabase,
   createDatabasePool,
 } from '@disastermap/database';
+import { closePrismaClient, createPrismaClient } from '@disastermap/database/prisma';
 import { createLogger } from '@disastermap/logger';
 import { checkRedis, closeRedis, createRedisClient } from '@disastermap/redis';
 import { SERVICE_NAMES } from '@disastermap/shared';
 import { createApp } from './app.js';
+import { DisasterService } from './services/disaster-service.js';
 
 loadEnvFile();
 
@@ -23,6 +25,7 @@ const pool = createDatabasePool({
   connectionString: env.DATABASE_URL,
   max: env.DATABASE_POOL_MAX,
   connectionTimeoutMillis: env.DATABASE_CONNECTION_TIMEOUT_MS,
+  statementTimeoutMillis: env.DATABASE_STATEMENT_TIMEOUT_MS,
   applicationName: SERVICE_NAMES.api,
   onError: (error) => logger.error({ err: error }, 'database pool error'),
 });
@@ -32,6 +35,9 @@ const redis = createRedisClient({
   keyPrefix: env.REDIS_KEY_PREFIX,
   onError: (error) => logger.error({ err: error }, 'redis client error'),
 });
+
+const prisma = createPrismaClient(pool);
+const disaster = new DisasterService(prisma);
 
 const startedAt = Date.now();
 const app = createApp({
@@ -44,6 +50,13 @@ const app = createApp({
   exposeErrors: env.NODE_ENV !== 'production',
   startedAt,
   healthTimeoutMs: env.HEALTHCHECK_TIMEOUT_MS,
+  cacheMaxAgeSeconds: env.API_CACHE_MAX_AGE_SECONDS,
+  rateLimit: {
+    enabled: env.API_RATE_LIMIT_ENABLED,
+    windowMs: env.API_RATE_LIMIT_WINDOW_MS,
+    max: env.API_RATE_LIMIT_MAX,
+  },
+  disaster,
   checks: {
     database: (timeoutMs) => checkPostgres(pool, timeoutMs ?? env.HEALTHCHECK_TIMEOUT_MS),
     postgis: (timeoutMs) => checkPostgis(pool, timeoutMs ?? env.HEALTHCHECK_TIMEOUT_MS),
@@ -85,7 +98,7 @@ async function shutdown(signal: NodeJS.Signals): Promise<void> {
       logger.error({ err: error }, 'http server failed to close');
     }
 
-    await Promise.allSettled([closeDatabase(pool), closeRedis(redis)]);
+    await Promise.allSettled([closePrismaClient(prisma), closeDatabase(pool), closeRedis(redis)]);
     logger.info('api stopped');
     clearTimeout(forceExit);
     process.exit(error ? 1 : 0);

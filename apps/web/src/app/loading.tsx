@@ -1,12 +1,10 @@
 export default function Loading() {
   return (
-    <main className="shell">
-      <header className="masthead">
-        <p className="eyebrow">DisasterMap Indonesia / platform scaffold</p>
-        <h1>Platform foundation for a national disaster map.</h1>
-      </header>
-      <p className="loading" role="status">
-        Checking API readiness...
+    <main className="page-message" role="status">
+      <p className="rail-kicker">DisasterMap Indonesia</p>
+      <h1>Loading the national map</h1>
+      <p className="page-message__copy">
+        Preparing the map renderer, event API client, and interface controls.
       </p>
     </main>
   );

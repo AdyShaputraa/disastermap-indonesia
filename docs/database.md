@@ -35,7 +35,7 @@ Facilities use `geography` so radius and nearest-distance calculations return
 meters without manual projection. Administrative and risk polygons use
 `geometry` because they are compared and intersected in a planar WGS84 space.
 
-All spatial indexes are declared in Prisma and generated into the migration:
+All spatial indexes are declared in Prisma and generated into the migrations:
 
 ```sql
 CREATE INDEX "facilities_location_gist"
@@ -45,6 +45,46 @@ CREATE INDEX "administrative_areas_boundary_gist"
 CREATE INDEX "risk_zones_boundary_gist"
   ON "risk_zones" USING GIST ("boundary");
 ```
+
+Radius analysis compares `location::geography` and `boundary::geography` against a
+geography point. PostgreSQL cannot use a plain geometry GiST index for that
+expression, so the performance migration adds expression indexes:
+
+```sql
+CREATE INDEX "ingested_events_location_geography_gist"
+  ON "ingested_events" USING GIST ((location::geography));
+CREATE INDEX "risk_zones_boundary_geography_gist"
+  ON "risk_zones" USING GIST ((boundary::geography));
+CREATE INDEX "administrative_areas_boundary_geography_gist"
+  ON "administrative_areas" USING GIST ((boundary::geography));
+```
+
+Free-text event search uses `ILIKE '%term%'`. The same migration enables
+`pg_trgm` and adds GIN trigram indexes on `ingested_events.title` and
+`ingested_events.description`, plus supporting B-tree indexes for severity,
+provider coverage, and facility type filters.
+
+Expression indexes are raw-SQL only because Prisma cannot represent them. Keep
+the predicate expression and the index expression identical. The API integration
+suite asserts the index names are chosen by `EXPLAIN` for the radius, search, and
+facility predicates.
+
+On a large existing table, build new indexes with `CREATE INDEX CONCURRENTLY`
+outside a transaction during a maintenance window. Prisma runs a migration inside
+a transaction by default, and a plain `CREATE INDEX` blocks writes for its
+duration. The shipped migration is safe for the initial deployment because the
+tables are empty or small. `CREATE EXTENSION pg_trgm` requires a role with the
+required privileges; the Compose bootstrap role is a superuser.
+
+Query planning notes:
+
+- Bbox filters on event geometry and polygon boundaries use the geometry GiST
+  indexes.
+- Facility bbox filters use `ST_Intersects(location, envelope::geography)` so the
+  geography GiST index is used; casting the column to geometry would disable it.
+- Every pool sets `statement_timeout` from `DATABASE_STATEMENT_TIMEOUT_MS`.
+- Run `ANALYZE` after a bulk import. The planner relies on statistics to choose
+  the bitmap index path over a sequential scan.
 
 ### Models
 
@@ -153,8 +193,10 @@ provides an existing test database.
 
 Test data is truncated before the suite. The suite covers:
 
-- PostGIS extension availability;
-- GiST index presence on all three spatial columns;
+- PostGIS and `pg_trgm` extension availability;
+- GiST indexes on all three spatial columns and the geography expression indexes
+  used by radius analysis;
+- query plans choose the geography and trigram indexes for hot predicates;
 - radius search, distance ordering, type filters, limits, and inactive
   facility exclusion;
 - nearest facility, type filtering, and maximum-distance misses;
@@ -347,7 +389,7 @@ Malformed or unexpected geometries throw instead of returning partial data.
   application runtime.
 - Extension creation can require elevated database privileges. Use a dedicated
   migration role with the required rights in production.
-- There is no write API or ingestion pipeline yet. The spatial layer exposes
-  read queries and serializers only.
-- The schema is ready for API routes, but no HTTP endpoints are wired to it in
-  this task.
+- There is no write API. The ingestion CLI is the only write path for provider
+  records.
+- Read HTTP endpoints for events, layers, analytics, and radius analysis are
+  wired in `apps/api/src/routes/disaster.ts`.

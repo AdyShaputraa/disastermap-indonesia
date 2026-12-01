@@ -25,4 +25,5 @@ COPY packages/database/prisma ./packages/database/prisma
 COPY packages/database/prisma.config.ts ./packages/database/prisma.config.ts
 WORKDIR /repo/packages/database
 ENV PRISMA_HIDE_UPDATE_MESSAGE=1
+USER node
 CMD ["pnpm", "exec", "prisma", "migrate", "deploy"]

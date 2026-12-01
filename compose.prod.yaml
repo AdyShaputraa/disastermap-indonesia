@@ -1,0 +1,31 @@
+# Production override. Start with:
+#
+#   docker compose -f compose.yaml -f compose.prod.yaml up -d --build
+#
+# Only the gateway publishes a host port. PostgreSQL, Redis, the API, the
+# worker, and the web server stay on the internal Compose network. Health,
+# provider, and API traffic reach them through Nginx.
+#
+# This file assumes TLS terminates in front of Nginx (load balancer, Caddy,
+# Traefik, or a TLS-enabled Nginx). Do not expose port 80 to the internet
+# without TLS. See docs/operations.md.
+
+services:
+  postgres:
+    ports: !reset []
+
+  redis:
+    ports: !reset []
+
+  api:
+    ports: !reset []
+
+  worker:
+    ports: !reset []
+
+  web:
+    ports: !reset []
+
+  nginx:
+    ports:
+      - "${HTTP_PORT:-8080}:80"

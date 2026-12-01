@@ -5,17 +5,28 @@ export interface DatabasePoolOptions {
   connectionString: string;
   max?: number;
   connectionTimeoutMillis?: number;
+  statementTimeoutMillis?: number;
+  queryTimeoutMillis?: number;
   applicationName?: string;
   onError?: (error: Error) => void;
 }
 
 export function createDatabasePool(options: DatabasePoolOptions): Pool {
+  const statementTimeoutMillis = options.statementTimeoutMillis;
+
   const config: PoolConfig = {
     connectionString: options.connectionString,
     max: options.max ?? 10,
     connectionTimeoutMillis: options.connectionTimeoutMillis ?? 5000,
     idleTimeoutMillis: 30_000,
     application_name: options.applicationName ?? 'disastermap',
+    keepAlive: true,
+    ...(statementTimeoutMillis
+      ? {
+          statement_timeout: statementTimeoutMillis,
+          query_timeout: options.queryTimeoutMillis ?? statementTimeoutMillis + 1000,
+        }
+      : {}),
   };
 
   const pool = new Pool(config);

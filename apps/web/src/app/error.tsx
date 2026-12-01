@@ -1,5 +1,7 @@
 'use client';
 
+import { Icon } from '@/components/ui/icons';
+
 export default function ErrorPage({
   error,
   reset,
@@ -8,22 +10,15 @@ export default function ErrorPage({
   reset: () => void;
 }) {
   return (
-    <main className="shell">
-      <header className="masthead">
-        <p className="eyebrow">DisasterMap Indonesia / platform scaffold</p>
-        <h1>The status page could not render.</h1>
-        <p className="lede">
-          This usually means the web app could not validate its environment or reach the API.
-        </p>
-      </header>
-      <p className="notice" data-tone="error">
-        {error.message}
+    <main className="page-message" id="main-content">
+      <p className="rail-kicker">Runtime error</p>
+      <h1>This view could not render</h1>
+      <p className="page-message__copy">
+        {error.message || 'An unexpected rendering error occurred.'}
       </p>
-      <p>
-        <button type="button" className="retry" onClick={() => reset()}>
-          Retry rendering
-        </button>
-      </p>
+      <button className="solid-button" onClick={() => reset()} type="button">
+        <Icon name="refresh" size={15} /> Retry render
+      </button>
     </main>
   );
 }

@@ -107,7 +107,7 @@ async function handleRequest(
 }
 
 export function createWorkerHealthServer(options: WorkerHealthServerOptions): Server {
-  return createServer((request, response) => {
+  const server = createServer((request, response) => {
     handleRequest(request, response, options).catch((error: unknown) => {
       const normalized = error instanceof Error ? error : new Error(String(error));
       options.onError?.(normalized);
@@ -122,4 +122,11 @@ export function createWorkerHealthServer(options: WorkerHealthServerOptions): Se
       });
     });
   });
+
+  server.requestTimeout = 10_000;
+  server.headersTimeout = 15_000;
+  server.keepAliveTimeout = 5000;
+  server.maxHeadersCount = 100;
+
+  return server;
 }

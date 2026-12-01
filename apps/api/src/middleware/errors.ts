@@ -4,6 +4,7 @@ import type { Logger } from 'pino';
 interface ErrorWithStatus {
   status?: unknown;
   statusCode?: unknown;
+  type?: unknown;
 }
 
 function resolveStatus(error: unknown): number {
@@ -17,7 +18,50 @@ function resolveStatus(error: unknown): number {
   return typeof status === 'number' && status >= 400 && status <= 599 ? status : 500;
 }
 
+function resolveCode(error: unknown, status: number): string {
+  if (status >= 500) {
+    return 'internal_error';
+  }
+
+  if (typeof error === 'object' && error !== null) {
+    const type = (error as ErrorWithStatus).type;
+
+    if (type === 'entity.too.large') {
+      return 'payload_too_large';
+    }
+    if (type === 'entity.parse.failed') {
+      return 'invalid_json';
+    }
+  }
+
+  return 'request_failed';
+}
+
+function resolveMessage(error: unknown, status: number, exposeErrors: boolean): string {
+  if (status >= 500 && !exposeErrors) {
+    return 'Internal server error';
+  }
+
+  if (typeof error === 'object' && error !== null) {
+    const type = (error as ErrorWithStatus).type;
+
+    if (type === 'entity.too.large') {
+      return 'Request body is too large';
+    }
+    if (type === 'entity.parse.failed') {
+      return 'Request body is not valid JSON';
+    }
+  }
+
+  return error instanceof Error
+    ? error.message
+    : typeof error === 'string'
+      ? error
+      : 'Request failed';
+}
+
 export const notFoundHandler: RequestHandler = (req, res) => {
+  res.set('Cache-Control', 'no-store');
   res.status(404).json({
     error: {
       code: 'not_found',
@@ -33,8 +77,7 @@ export function createErrorHandler(options: {
 }): ErrorRequestHandler {
   return (error, req, res, _next) => {
     const status = resolveStatus(error);
-    const message =
-      error instanceof Error ? error.message : typeof error === 'string' ? error : 'Request failed';
+    const message = resolveMessage(error, status, options.exposeErrors);
 
     if (status >= 500) {
       options.logger.error(
@@ -48,10 +91,11 @@ export function createErrorHandler(options: {
       );
     }
 
+    res.set('Cache-Control', 'no-store');
     res.status(status).json({
       error: {
-        code: status >= 500 ? 'internal_error' : 'request_failed',
-        message: status >= 500 && !options.exposeErrors ? 'Internal server error' : message,
+        code: resolveCode(error, status),
+        message,
         requestId: req.id,
       },
     });

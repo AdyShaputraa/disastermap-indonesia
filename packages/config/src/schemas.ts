@@ -15,6 +15,13 @@ const booleanish = z
   .default('true')
   .transform((value) => value === 'true');
 
+const trustProxy = z
+  .union([
+    z.enum(['true', 'false']).transform((value) => value === 'true'),
+    z.coerce.number().int().min(0).max(10),
+  ])
+  .default(true);
+
 function csvList(defaultValue: string) {
   return z
     .string()
@@ -51,6 +58,7 @@ const databaseShape = {
     .refine(isPostgresUrl, 'must be a postgres:// or postgresql:// connection string'),
   DATABASE_POOL_MAX: z.coerce.number().int().min(1).max(100).default(10),
   DATABASE_CONNECTION_TIMEOUT_MS: z.coerce.number().int().min(100).max(60_000).default(5000),
+  DATABASE_STATEMENT_TIMEOUT_MS: z.coerce.number().int().min(1000).max(120_000).default(15_000),
 };
 
 const redisShape = {
@@ -67,8 +75,12 @@ export const apiEnvSchema = z.object({
   CORS_ORIGINS: csvList(
     'http://localhost:3000,http://127.0.0.1:3000,http://localhost:8080,http://127.0.0.1:8080',
   ),
-  TRUST_PROXY: booleanish,
+  TRUST_PROXY: trustProxy,
   HEALTHCHECK_TIMEOUT_MS: z.coerce.number().int().min(100).max(60_000).default(2000),
+  API_RATE_LIMIT_ENABLED: booleanish,
+  API_RATE_LIMIT_WINDOW_MS: z.coerce.number().int().min(1000).max(3_600_000).default(60_000),
+  API_RATE_LIMIT_MAX: z.coerce.number().int().min(1).max(100_000).default(300),
+  API_CACHE_MAX_AGE_SECONDS: z.coerce.number().int().min(0).max(3600).default(15),
   ...databaseShape,
   ...redisShape,
 });

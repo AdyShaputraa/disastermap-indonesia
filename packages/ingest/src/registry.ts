@@ -44,7 +44,7 @@ export function createProviderRuntimes(env: IngestEnv): ProviderRuntimes {
       cacheTtlSeconds: globalCacheTtl,
     },
     usgs: {
-      adapter: new UsgsAdapter(),
+      adapter: new UsgsAdapter({ minMagnitude: env.USGS_MIN_MAGNITUDE }),
       rateLimitMs: 1000,
       cacheTtlSeconds: globalCacheTtl,
     },

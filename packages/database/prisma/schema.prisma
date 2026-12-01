@@ -150,6 +150,8 @@ model Facility {
   @@unique([source, sourceId], map: "facilities_source_source_id_key")
   @@index([type], map: "facilities_type_idx")
   @@index([status], map: "facilities_status_idx")
+  @@index([status, type], map: "facilities_status_type_idx")
+  @@index([source], map: "facilities_source_idx")
   @@index([location], type: Gist, map: "facilities_location_gist")
   @@map("facilities")
 }
@@ -191,7 +193,10 @@ model IngestedEvent {
   sources     EventSource[]
 
   @@index([hazard, occurredAt], map: "ingested_events_hazard_occurred_idx")
+  @@index([severity, occurredAt], map: "ingested_events_severity_occurred_idx")
   @@index([occurredAt], map: "ingested_events_occurred_idx")
+  @@index([title(ops: raw("gin_trgm_ops"))], type: Gin, map: "ingested_events_title_trgm_idx")
+  @@index([description(ops: raw("gin_trgm_ops"))], type: Gin, map: "ingested_events_description_trgm_idx")
   @@index([location], type: Gist, map: "ingested_events_location_gist")
   @@map("ingested_events")
 }
@@ -209,6 +214,7 @@ model EventSource {
 
   @@unique([provider, externalId], map: "event_sources_provider_external_id_key")
   @@index([eventId], map: "event_sources_event_id_idx")
+  @@index([provider, lastSeenAt], map: "event_sources_provider_last_seen_idx")
   @@map("event_sources")
 }
 

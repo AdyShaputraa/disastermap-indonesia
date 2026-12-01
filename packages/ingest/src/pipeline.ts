@@ -12,6 +12,10 @@ export interface IngestionPipelineOptions {
   logger: ProviderLogger;
   cache?: CacheStore;
   baseHttpClient?: HttpClient;
+  http?: {
+    timeoutMs?: number;
+    userAgent?: string;
+  };
   retry?: RetryPolicy;
   onCacheError?: (error: Error) => void;
 }
@@ -51,7 +55,9 @@ export class IngestionPipeline {
       options.baseHttpClient ??
       new FetchHttpClient({
         userAgent:
+          options.http?.userAgent ??
           'DisasterMap-Indonesia/0.1 (+https://github.com/AdyShaputraa/disastermap-indonesia)',
+        ...(options.http?.timeoutMs === undefined ? {} : { timeoutMs: options.http.timeoutMs }),
       });
     this.cache = options.cache;
     this.retry = options.retry;
@@ -207,11 +213,14 @@ export class IngestionPipeline {
     }
   }
 
-  async runAll(providers: ProviderId[]): Promise<ProviderRunResult[]> {
+  async runAll(
+    providers: ProviderId[],
+    options: { since?: Date } = {},
+  ): Promise<ProviderRunResult[]> {
     const results: ProviderRunResult[] = [];
 
     for (const provider of providers) {
-      results.push(await this.run(provider));
+      results.push(await this.run(provider, options));
     }
 
     return results;

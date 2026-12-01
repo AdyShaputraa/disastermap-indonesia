@@ -6,10 +6,22 @@ x-logging: &default-logging
     max-size: "10m"
     max-file: "3"
 
+# Applied to every long-running service. `no-new-privileges` blocks setuid
+# escalation inside the container; the images already run as non-root where
+# possible.
+x-hardening: &service-hardening
+  security_opt:
+    - no-new-privileges:true
+
 services:
   postgres:
     image: postgis/postgis:17-3.6-alpine
     restart: unless-stopped
+    <<: *service-hardening
+    shm_size: 256mb
+    mem_limit: 1g
+    cpus: "2.0"
+    pids_limit: 512
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-disastermap}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-disastermap}
@@ -32,7 +44,24 @@ services:
   redis:
     image: redis:8-alpine
     restart: unless-stopped
-    command: ["redis-server", "--appendonly", "yes", "--save", "60", "1", "--loglevel", "warning"]
+    <<: *service-hardening
+    mem_limit: 384m
+    cpus: "1.0"
+    pids_limit: 128
+    command:
+      [
+        "redis-server",
+        "--save",
+        "",
+        "--appendonly",
+        "no",
+        "--loglevel",
+        "warning",
+        "--maxmemory",
+        "256mb",
+        "--maxmemory-policy",
+        "allkeys-lru",
+      ]
     ports:
       - "${REDIS_PORT:-6379}:6379"
     volumes:
@@ -51,6 +80,9 @@ services:
       context: .
       dockerfile: infra/docker/Dockerfile.migrate
     restart: "no"
+    <<: *service-hardening
+    mem_limit: 512m
+    pids_limit: 128
     environment:
       DATABASE_URL: postgresql://${POSTGRES_USER:-disastermap}:${POSTGRES_PASSWORD:-disastermap}@postgres:5432/${POSTGRES_DB:-disastermap}
       PRISMA_HIDE_UPDATE_MESSAGE: "1"
@@ -65,9 +97,18 @@ services:
       context: .
       dockerfile: infra/docker/Dockerfile.api
     restart: unless-stopped
+    <<: *service-hardening
     init: true
+    read_only: true
+    tmpfs:
+      - /tmp
+    mem_limit: 512m
+    cpus: "1.0"
+    pids_limit: 256
+    stop_grace_period: 20s
     environment:
       NODE_ENV: production
+      NODE_OPTIONS: ${API_NODE_OPTIONS:---max-old-space-size=384}
       LOG_LEVEL: ${LOG_LEVEL:-info}
       SERVICE_VERSION: ${SERVICE_VERSION:-0.1.0}
       HOST: 0.0.0.0
@@ -75,9 +116,14 @@ services:
       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:8080}
       TRUST_PROXY: "true"
       HEALTHCHECK_TIMEOUT_MS: ${HEALTHCHECK_TIMEOUT_MS:-2000}
+      API_RATE_LIMIT_ENABLED: ${API_RATE_LIMIT_ENABLED:-true}
+      API_RATE_LIMIT_WINDOW_MS: ${API_RATE_LIMIT_WINDOW_MS:-60000}
+      API_RATE_LIMIT_MAX: ${API_RATE_LIMIT_MAX:-300}
+      API_CACHE_MAX_AGE_SECONDS: ${API_CACHE_MAX_AGE_SECONDS:-15}
       DATABASE_URL: postgresql://${POSTGRES_USER:-disastermap}:${POSTGRES_PASSWORD:-disastermap}@postgres:5432/${POSTGRES_DB:-disastermap}
       DATABASE_POOL_MAX: ${DATABASE_POOL_MAX:-10}
       DATABASE_CONNECTION_TIMEOUT_MS: ${DATABASE_CONNECTION_TIMEOUT_MS:-5000}
+      DATABASE_STATEMENT_TIMEOUT_MS: ${DATABASE_STATEMENT_TIMEOUT_MS:-15000}
       REDIS_URL: redis://redis:6379
       REDIS_KEY_PREFIX: ${REDIS_KEY_PREFIX:-disastermap}
     ports:
@@ -103,9 +149,18 @@ services:
       context: .
       dockerfile: infra/docker/Dockerfile.worker
     restart: unless-stopped
+    <<: *service-hardening
     init: true
+    read_only: true
+    tmpfs:
+      - /tmp
+    mem_limit: 512m
+    cpus: "1.0"
+    pids_limit: 256
+    stop_grace_period: 20s
     environment:
       NODE_ENV: production
+      NODE_OPTIONS: ${WORKER_NODE_OPTIONS:---max-old-space-size=384}
       LOG_LEVEL: ${LOG_LEVEL:-info}
       SERVICE_VERSION: ${SERVICE_VERSION:-0.1.0}
       WORKER_HEALTH_HOST: 0.0.0.0
@@ -114,6 +169,7 @@ services:
       DATABASE_URL: postgresql://${POSTGRES_USER:-disastermap}:${POSTGRES_PASSWORD:-disastermap}@postgres:5432/${POSTGRES_DB:-disastermap}
       DATABASE_POOL_MAX: ${DATABASE_POOL_MAX:-10}
       DATABASE_CONNECTION_TIMEOUT_MS: ${DATABASE_CONNECTION_TIMEOUT_MS:-5000}
+      DATABASE_STATEMENT_TIMEOUT_MS: ${DATABASE_STATEMENT_TIMEOUT_MS:-15000}
       REDIS_URL: redis://redis:6379
       REDIS_KEY_PREFIX: ${REDIS_KEY_PREFIX:-disastermap}
     ports:
@@ -139,9 +195,15 @@ services:
       context: .
       dockerfile: infra/docker/Dockerfile.web
     restart: unless-stopped
+    <<: *service-hardening
     init: true
+    mem_limit: 768m
+    cpus: "1.0"
+    pids_limit: 256
+    stop_grace_period: 20s
     environment:
       NODE_ENV: production
+      NODE_OPTIONS: ${WEB_NODE_OPTIONS:---max-old-space-size=512}
       SERVICE_VERSION: ${SERVICE_VERSION:-0.1.0}
       INTERNAL_API_URL: http://api:3001
       NEXT_PUBLIC_API_BASE_URL: /api
@@ -165,12 +227,18 @@ services:
   nginx:
     image: nginx:1.30-alpine
     restart: unless-stopped
+    <<: *service-hardening
+    mem_limit: 192m
+    cpus: "1.0"
+    pids_limit: 128
+    stop_grace_period: 10s
     ports:
       - "${HTTP_PORT:-8080}:80"
     volumes:
       - ./infra/nginx/nginx.conf:/etc/nginx/nginx.conf:ro
       - ./infra/nginx/conf.d:/etc/nginx/conf.d:ro
       - ./infra/nginx/proxy_params.conf:/etc/nginx/proxy_params.conf:ro
+      - nginx-cache:/var/cache/nginx
     depends_on:
       api:
         condition: service_healthy
@@ -189,6 +257,7 @@ services:
 volumes:
   postgres-data:
   redis-data:
+  nginx-cache:
 
 networks:
   default:

@@ -257,10 +257,10 @@ describe('PostGIS schema', () => {
     expect(result.rows[0]?.version).toMatch(/^3\./);
   });
 
-  it('has GiST indexes on every spatial column', async () => {
-    const result = await pool.query<{ indexname: string }>(
+  it('has GiST indexes for spatial columns and geography radius predicates', async () => {
+    const result = await pool.query<{ indexname: string; indexdef: string }>(
       `
-        SELECT indexname
+        SELECT indexname, indexdef
         FROM pg_indexes
         WHERE schemaname = 'public'
           AND tablename = ANY($1::text[])
@@ -273,9 +273,18 @@ describe('PostGIS schema', () => {
       new Set([
         'facilities_location_gist',
         'administrative_areas_boundary_gist',
+        'administrative_areas_boundary_geography_gist',
         'risk_zones_boundary_gist',
+        'risk_zones_boundary_geography_gist',
       ]),
     );
+
+    const geographyIndexes = result.rows.filter((row) => row.indexname.endsWith('_geography_gist'));
+
+    expect(geographyIndexes).toHaveLength(2);
+    for (const index of geographyIndexes) {
+      expect(index.indexdef).toContain('::geography');
+    }
   });
 });
 

@@ -40,6 +40,7 @@ export const ingestEnvSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).default('info'),
   DATABASE_URL: postgresUrl,
+  DATABASE_STATEMENT_TIMEOUT_MS: z.coerce.number().int().min(1000).max(120_000).default(15_000),
   REDIS_URL: redisUrl,
   INGEST_USER_AGENT: z
     .string()
@@ -53,10 +54,13 @@ export const ingestEnvSchema = z.object({
     .default('true')
     .transform((value) => value === 'true'),
   INGEST_CACHE_TTL_SECONDS: z.coerce.number().int().min(0).max(86_400).default(300),
+  INGEST_LOOKBACK_DAYS: z.coerce.number().int().min(1).max(365).default(30),
 
   FIRMS_MAP_KEY: z.string().min(1).optional(),
   FIRMS_SOURCE: z.enum(FIRMS_SOURCES).default('VIIRS_NOAA20_NRT'),
   FIRMS_BBOX: bbox.default('95,-11,141,6'),
+
+  USGS_MIN_MAGNITUDE: z.coerce.number().min(0).max(9.5).default(4.5),
 
   BNPB_CKAN_BASE_URL: z.url().default('https://data.bnpb.go.id'),
   BNPB_CKAN_PACKAGE_ID: z.string().min(1).default('data-bencana-indonesia'),

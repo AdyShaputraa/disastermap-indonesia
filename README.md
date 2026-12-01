@@ -1,26 +1,32 @@
 # DisasterMap Indonesia
 
-Monorepo for the DisasterMap Indonesia platform. It currently provides the
-runtime foundation, the PostGIS database layer, and the provider ingestion
-pipeline: workspace tooling, services, Prisma schema and migrations, spatial
-query services, provider adapters, normalization, deduplication, gateway,
-environment validation, CI, and documentation. HTTP endpoints for disaster
-features are not implemented yet.
+![DisasterMap Indonesia national map with clustered events, the event index, and the selected event inspector](docs/screenshots/national-map.png)
 
-The current frontend is an operator status page. It reads the API readiness
-endpoint and reports PostgreSQL, PostGIS, and Redis health.
+_National map: clustered events, hazard and severity filters, event index, and the selected event inspector._
+
+Monorepo for the DisasterMap Indonesia platform. It provides the runtime
+foundation, the PostGIS database layer, the provider ingestion pipeline, a
+read-only disaster API, and a national map frontend: workspace tooling,
+services, Prisma schema and migrations, spatial query services, provider
+adapters, normalization, deduplication, event filtering, analytics, GeoJSON
+layers, radius analysis, environment validation, CI, and documentation.
+
+The frontend is a map-first operations surface. It renders event clusters, a
+severity-weighted heatmap, filtered markers, event details, date and hazard
+filters, a spatial analysis panel, a BNPB analytics dashboard, source coverage,
+and light and dark themes against the live API.
 
 ## Stack
 
-| Layer     | Technology                                        | Default host port |
-| --------- | ------------------------------------------------- | ----------------- |
-| Gateway   | Nginx 1.30                                        | 8080              |
-| Frontend  | Next.js 16, React 19                              | 3000              |
-| API       | Express 5, Node.js 24                             | 3001              |
-| Worker    | Node.js 24                                        | 3002 (health)     |
-| Database  | PostgreSQL 17 + PostGIS 3.6 + Prisma 7            | 5432              |
-| Cache     | Redis 8                                           | 6379              |
-| Ingestion | BMKG, BNPB CKAN, FIRMS, USGS, GDACS, OSM adapters | none              |
+| Layer     | Technology                                                                    | Default host port |
+| --------- | ----------------------------------------------------------------------------- | ----------------- |
+| Gateway   | Nginx 1.30                                                                    | 8080              |
+| Frontend  | Next.js 16, React 19, MapLibre GL JS, TanStack Query, Zustand, Tailwind CSS 4 | 3000              |
+| API       | Express 5, Node.js 24                                                         | 3001              |
+| Worker    | Node.js 24                                                                    | 3002 (health)     |
+| Database  | PostgreSQL 17 + PostGIS 3.6 + Prisma 7                                        | 5432              |
+| Cache     | Redis 8                                                                       | 6379              |
+| Ingestion | BMKG, BNPB CKAN, FIRMS, USGS, GDACS, OSM adapters                             | none              |
 
 TypeScript is shared across every package. Environment variables are parsed
 with Zod. Docker Compose runs the complete stack; pnpm runs the same apps and
@@ -31,8 +37,8 @@ packages directly on the host.
 ```text
 disastermap/
 ├── apps/
-│   ├── api/                 Express API, health probes, request logging
-│   ├── web/                 Next.js frontend and readiness page
+│   ├── api/                 Express API, health probes, disaster read routes
+│   ├── web/                 Next.js national map and analytics dashboard
 │   └── worker/              Long-running worker and health server
 ├── packages/
 │   ├── config/              Zod env schemas, env-file loading, validation
@@ -47,10 +53,19 @@ disastermap/
 │   └── postgres/init/       First-boot extensions (PostGIS, pgcrypto)
 ├── docs/
 │   ├── architecture.md      Service topology, decisions, operational model
+│   ├── api.md               Read API contracts, filters, layers, analysis
 │   ├── database.md          Spatial schema, migrations, query services
 │   ├── ingestion.md         Provider adapters, pipeline, health, deduplication
 │   ├── providers.md         Verified provider endpoints and response contracts
-│   └── development.md       Daily workflow, conventions, troubleshooting
+│   ├── development.md       Daily workflow, conventions, troubleshooting
+│   ├── operations.md        Deployment, releases, scaling, security operations
+│   ├── backup-recovery.md   Backup, verification, restore, PITR, drills
+│   ├── troubleshooting.md   Symptom-driven diagnosis and fixes
+│   ├── testing.md           Unit, integration, and E2E strategy
+│   └── production-readiness.md Production review and residual risks
+├── tests/e2e/               Compose gateway contract test
+├── infra/backup/            Backup, restore, and verification scripts
+├── infra/scripts/           Stack readiness helper
 ├── compose.yaml
 └── .github/workflows/ci.yml
 ```
@@ -68,19 +83,30 @@ docker compose ps
 
 On PowerShell, use `Copy-Item .env.example .env` instead of `cp`.
 
+For a production-style start that waits for migrations and every healthcheck:
+
+```bash
+./infra/scripts/wait-for-stack.sh --build
+```
+
+The script treats the one-shot `migrate` service exiting with code 0 as success.
+
 The one-shot `migrate` service applies Prisma migrations before the API and
 worker start. `docker compose ps -a` shows it as exited with code 0. Wait for
 every long-running service to report `healthy`, then open:
 
-| URL                                | Purpose                       |
-| ---------------------------------- | ----------------------------- |
-| http://localhost:8080              | Status page through Nginx     |
-| http://localhost:8080/api/v1/meta  | API metadata through Nginx    |
-| http://localhost:8080/health/ready | API readiness through Nginx   |
-| http://localhost:8080/healthz      | Web liveness through Nginx    |
-| http://localhost:8080/providers    | Provider health through Nginx |
-| http://localhost:3001/health/ready | API readiness, direct         |
-| http://localhost:3002/health/ready | Worker readiness, direct      |
+| URL                                    | Purpose                       |
+| -------------------------------------- | ----------------------------- |
+| http://localhost:8080                  | National map and analytics    |
+| http://localhost:8080/analytics        | BNPB and event analytics      |
+| http://localhost:8080/api/v1/events    | Event GeoJSON through Nginx   |
+| http://localhost:8080/api/v1/analytics | Analytics through Nginx       |
+| http://localhost:8080/api/v1/meta      | API metadata through Nginx    |
+| http://localhost:8080/health/ready     | API readiness through Nginx   |
+| http://localhost:8080/healthz          | Web liveness through Nginx    |
+| http://localhost:8080/providers        | Provider health through Nginx |
+| http://localhost:3001/health/ready     | API readiness, direct         |
+| http://localhost:3002/health/ready     | Worker readiness, direct      |
 
 Shut down without deleting data:
 
@@ -140,28 +166,29 @@ FIRMS needs `FIRMS_MAP_KEY`. OpenStreetMap stays disabled until
 
 ## Common commands
 
-| Command                 | Purpose                                              |
-| ----------------------- | ---------------------------------------------------- |
-| `pnpm dev`              | Build packages, then run all dev servers in parallel |
-| `pnpm build`            | Build every package and app in dependency order      |
-| `pnpm typecheck`        | Build packages, then typecheck every workspace       |
-| `pnpm test`             | Build packages, then run unit tests                  |
-| `pnpm test:integration` | Run PostGIS and Redis integration tests              |
-| `pnpm ingest:run`       | Run all configured provider adapters                 |
-| `pnpm ingest:health`    | Print persisted provider health                      |
-| `pnpm db:deploy`        | Apply pending Prisma migrations                      |
-| `pnpm db:migrate`       | Create or apply a development migration              |
-| `pnpm db:status`        | Show migration status                                |
-| `pnpm db:studio`        | Open Prisma Studio                                   |
-| `pnpm lint`             | Biome lint and format check                          |
-| `pnpm lint:fix`         | Apply safe Biome fixes                               |
-| `pnpm format`           | Format files with Biome                              |
-| `pnpm clean`            | Remove workspace build output                        |
-| `pnpm infra:up`         | Start only Postgres and Redis                        |
-| `pnpm db:psql`          | Open psql in the Postgres container                  |
-| `pnpm redis:cli`        | Open redis-cli in the Redis container                |
-| `pnpm docker:up`        | Rebuild and start the full stack                     |
-| `pnpm docker:logs`      | Follow logs from all containers                      |
+| Command                 | Purpose                                                  |
+| ----------------------- | -------------------------------------------------------- |
+| `pnpm dev`              | Build packages, then run all dev servers in parallel     |
+| `pnpm build`            | Build every package and app in dependency order          |
+| `pnpm typecheck`        | Build packages, then typecheck every workspace           |
+| `pnpm test`             | Build packages, then run unit tests                      |
+| `pnpm test:integration` | Run PostGIS, Redis, ingestion, and API integration tests |
+| `pnpm test:e2e`         | Run the Compose gateway end-to-end contract test         |
+| `pnpm ingest:run`       | Run all configured provider adapters                     |
+| `pnpm ingest:health`    | Print persisted provider health                          |
+| `pnpm db:deploy`        | Apply pending Prisma migrations                          |
+| `pnpm db:migrate`       | Create or apply a development migration                  |
+| `pnpm db:status`        | Show migration status                                    |
+| `pnpm db:studio`        | Open Prisma Studio                                       |
+| `pnpm lint`             | Biome lint and format check                              |
+| `pnpm lint:fix`         | Apply safe Biome fixes                                   |
+| `pnpm format`           | Format files with Biome                                  |
+| `pnpm clean`            | Remove workspace build output                            |
+| `pnpm infra:up`         | Start only Postgres and Redis                            |
+| `pnpm db:psql`          | Open psql in the Postgres container                      |
+| `pnpm redis:cli`        | Open redis-cli in the Redis container                    |
+| `pnpm docker:up`        | Rebuild and start the full stack                         |
+| `pnpm docker:logs`      | Follow logs from all containers                          |
 
 ## Configuration
 
@@ -213,6 +240,26 @@ All values are parameterized, and results are returned as typed GeoJSON feature
 collections. See [Database and spatial layer](docs/database.md) for schema
 details, commands, query examples, and integration test setup.
 
+## Disaster API and frontend
+
+The API exposes read-only endpoints for filtered events, filter facets, event
+summaries, analytics, facilities, risk zones, administrative boundaries, and
+radius analysis. The web app consumes them through `/api` and keeps loading,
+empty, and error states visible. See [Disaster API](docs/api.md) for the full
+contract.
+
+The national map uses MapLibre GL JS with clustered event markers, a severity
+weighted heatmap, facilities and polygon layers when records exist, hazard and
+severity filters, a custom date window, a keyboard-accessible event index, an
+event inspector, and a radius analysis panel. The analytics page combines live
+event aggregates with the BNPB CKAN annual statistics series and provider
+health. Both themes are supported.
+
+The map basemap is OpenFreeMap (OpenStreetMap data). The worker copies the
+MapLibre worker into `apps/web/public/maplibre` during `predev` and `prebuild`
+so the worker URL is served with the correct type and does not depend on the
+bundler's module-worker handling.
+
 ## Provider ingestion
 
 Six adapters feed a shared normalization pipeline:
@@ -240,10 +287,11 @@ operational limits.
 1. **Quality:** installs with a frozen lockfile, then runs lint, typecheck,
    tests, and a full workspace build.
 2. **Integration:** starts PostGIS and Redis service containers, applies
-   migrations, and runs the database and ingestion integration suites.
+   migrations, and runs the database, ingestion, and API integration suites.
 3. **Stack:** builds all Docker images, starts the Compose stack with
-   `--wait`, probes the gateway, readiness, and provider health endpoints,
-   prints logs on failure, and always tears the stack down.
+   `--wait`, probes the gateway, readiness, and provider health endpoints, runs
+   the E2E contract suite, prints logs on failure, and always tears the stack
+   down.
 
 No secrets are required. The workflow runs on pushes to `main`, pull requests,
 and manual dispatch.
@@ -253,18 +301,48 @@ and manual dispatch.
 Implemented: workspace, services, shared packages, PostGIS schema and
 migrations, GeoJSON serializers, spatial query services, provider adapters,
 normalization, deduplication, Redis caching, ingestion logs, provider health,
-gateway, environment validation, health checks, logging, CI, and docs.
+read-only disaster API, analytics, map rendering, filtering, spatial analysis,
+light and dark themes, gateway, environment validation, health checks, logging,
+rate limiting, query timeouts, response caching, CI, production Compose
+overrides, backup and restore scripts, and documentation.
 
-Not implemented: scheduled ingestion, HTTP endpoints for spatial queries,
-write services, authentication, map rendering, job consumers, and disaster
-product features. The status page is a diagnostic surface for this scaffold,
-not a final product design. It documents the scope instead of presenting
-placeholder product content.
+Not implemented: scheduled ingestion, risk-zone and administrative boundary
+import providers, write services, authentication, worker job consumers, metrics
+and tracing, and built-in TLS. TLS terminates at the load balancer in front of
+Nginx. See [Production readiness](docs/production-readiness.md) for the review
+and residual risks. Risk-zone and administrative layers return honest empty
+collections until those tables are populated. OSM facilities remain empty until
+the adapter is enabled and a successful Overpass run is stored.
+
+## Production
+
+Use the production override so only the gateway is published:
+
+```bash
+docker compose -f compose.yaml -f compose.prod.yaml up -d --build
+docker compose -f compose.yaml -f compose.prod.yaml ps -a
+```
+
+Terminate TLS in front of Nginx. Run the backup and restore drill before launch.
+The operational runbooks are:
+
+- [Operations and deployment](docs/operations.md)
+- [Backup and recovery](docs/backup-recovery.md)
+- [Troubleshooting](docs/troubleshooting.md)
+- [Testing](docs/testing.md)
+- [Production readiness review](docs/production-readiness.md)
 
 ## Documentation
 
 - [Architecture](docs/architecture.md)
+- [Disaster API](docs/api.md)
 - [Database and spatial layer](docs/database.md)
 - [Provider ingestion](docs/ingestion.md)
 - [Provider verification](docs/providers.md)
 - [Development workflow](docs/development.md)
+- [Operations and deployment](docs/operations.md)
+- [Backup and recovery](docs/backup-recovery.md)
+- [Troubleshooting](docs/troubleshooting.md)
+- [Testing](docs/testing.md)
+- [Production readiness](docs/production-readiness.md)
+- [Delivery gate report](docs/delivery-gate.md)

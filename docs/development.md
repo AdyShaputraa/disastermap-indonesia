@@ -139,13 +139,19 @@ Compose passes explicit values to every container.
 | `DATABASE_URL`                   | API, worker | required                    | `postgres://` or `postgresql://`                      |
 | `DATABASE_POOL_MAX`              | API, worker | `10`                        | Maximum pg pool size                                  |
 | `DATABASE_CONNECTION_TIMEOUT_MS` | API, worker | `5000`                      | Connection timeout                                    |
+| `DATABASE_STATEMENT_TIMEOUT_MS`  | API, worker | `15000`                     | Server-side statement deadline                        |
 | `REDIS_PORT`                     | Compose     | `6379`                      | Host port                                             |
 | `REDIS_URL`                      | API, worker | required                    | `redis://` or `rediss://`                             |
 | `REDIS_KEY_PREFIX`               | API, worker | `disastermap`               | ioredis key prefix                                    |
 | `TEST_DATABASE_URL`              | DB tests    | derived from `DATABASE_URL` | Test database; defaults to `disastermap_test`         |
 | `API_PORT`                       | Compose     | `3001`                      | Host port only; container listens on 3001             |
 | `CORS_ORIGINS`                   | API         | local origins               | Comma separated allowlist; `*` allows all             |
+| `TRUST_PROXY`                    | API         | `true`                      | Trusted proxy hops: true = 1, or a number             |
 | `HEALTHCHECK_TIMEOUT_MS`         | API, worker | `2000`                      | Per-dependency check timeout                          |
+| `API_RATE_LIMIT_ENABLED`         | API         | `true`                      | Enable the per-client request limiter                 |
+| `API_RATE_LIMIT_WINDOW_MS`       | API         | `60000`                     | Fixed window length                                   |
+| `API_RATE_LIMIT_MAX`             | API         | `300`                       | Requests per client per window                        |
+| `API_CACHE_MAX_AGE_SECONDS`      | API         | `15`                        | Base Cache-Control max-age for event responses        |
 | `WEB_PORT`                       | Compose     | `3000`                      | Host port only; container listens on 3000             |
 | `INTERNAL_API_URL`               | Web         | `http://127.0.0.1:3001`     | Compose uses `http://api:3001`                        |
 | `NEXT_PUBLIC_API_BASE_URL`       | Web         | `/api`                      | Browser-facing API path                               |
@@ -158,6 +164,7 @@ Compose passes explicit values to every container.
 | `INGEST_HTTP_RETRIES`            | Ingestion   | `3`                         | Retry attempts                                        |
 | `INGEST_HTTP_RETRY_BASE_MS`      | Ingestion   | `500`                       | Exponential backoff base                              |
 | `INGEST_HTTP_TIMEOUT_MS`         | Ingestion   | `30000`                     | Request timeout                                       |
+| `INGEST_USER_AGENT`              | Ingestion   | DisasterMap user agent      | User-Agent sent to providers                          |
 | `FIRMS_MAP_KEY`                  | Ingestion   | unset                       | Required to enable NASA FIRMS                         |
 | `FIRMS_SOURCE`                   | Ingestion   | `VIIRS_NOAA20_NRT`          | FIRMS source product                                  |
 | `FIRMS_BBOX`                     | Ingestion   | `95,-11,141,6`              | FIRMS bounding box                                    |
@@ -254,11 +261,12 @@ PING
 KEYS disastermap:*
 ```
 
-Redis uses append-only persistence in Compose. Keys written by the API and
-worker are prefixed with `REDIS_KEY_PREFIX`. Redis also caches provider
-responses under the `ingest:http:*` prefix. There is no queue library and no job
-consumer yet. The worker owns its health server and provider health endpoint;
-ingestion currently runs through the CLI.
+Redis uses no persistence in Compose. It is an ephemeral cache; keys written by
+the API and worker are prefixed with `REDIS_KEY_PREFIX`. Redis also caches
+provider responses under the `ingest:http:*` prefix. Losing Redis on restart is
+safe and only makes the next ingestion run hit the providers. There is no queue
+library and no job consumer yet. The worker owns its health server and provider
+health endpoint; ingestion currently runs through the CLI.
 
 When adding background jobs:
 
@@ -320,13 +328,15 @@ behavior, and `docs/providers.md` for the verified external contracts.
 2. Import server-only configuration through `getWebEnv()`.
 3. Use a relative browser API path (`/api/...`) so Nginx and the deployment
    origin stay the same.
-4. Provide loading, empty, and error states. The existing status page uses
-   `loading.tsx` and `error.tsx` as examples.
+4. Provide loading, empty, and error states. The map and analytics routes use
+   TanStack Query loading states, `loading.tsx`, `error.tsx`, and explicit empty
+   panels as examples.
 5. Run `pnpm --filter @disastermap/web build` before shipping.
 
-There is no CSS framework. Global tokens and layout live in
-`apps/web/src/app/globals.css`. Keep components small and styles local to the
-design system in that file until a UI library is deliberately introduced.
+Tailwind CSS 4 is the styling pipeline. Design tokens and shared map and chart
+styles live in `apps/web/src/app/globals.css`; component markup uses utility
+classes and the token layer. Keep new styles consistent with the direction in
+`DESIGN.md`.
 
 ### A database change
 
@@ -371,11 +381,15 @@ pnpm test
 pnpm build
 docker compose up -d postgres redis
 pnpm test:integration
+docker compose up -d --build --wait
+pnpm test:e2e
 ```
 
 `test:integration` creates and migrates the local PostGIS test database and
-uses Redis database `15`. It is separate from the unit suite so `pnpm test`
-does not require Docker or Redis.
+uses Redis database `15`. It covers the database, ingestion, and API suites. It is
+separate from the unit suite so `pnpm test` does not require Docker or Redis.
+`test:e2e` requires a running stack and checks the gateway, contracts, headers,
+and caching through Nginx.
 
 `typecheck` and `test` build the shared packages first because apps resolve
 package output through `dist`. If a check behaves oddly after a package change,
@@ -430,8 +444,8 @@ curl http://127.0.0.1:8480/nginx-health
 curl http://127.0.0.1:8480/
 ```
 
-The `migrate` service should be exited with code 0. The browser page should show
-all dependencies as reachable. If it shows an API error, check
+The `migrate` service should be exited with code 0. Check readiness and the
+gateway directly; if the map or analytics page reports an API error, check
 `docker compose logs api web nginx`.
 
 ### Image details
@@ -461,10 +475,10 @@ The GitHub Actions workflow has three jobs:
 1. `quality` installs with a frozen lockfile and runs lint, typecheck, tests,
    and the full build.
 2. `integration` starts PostGIS and Redis service containers and runs the
-   database and ingestion integration suites.
+   database, ingestion, and API integration suites.
 3. `stack` builds all images, starts Compose with `--wait`, probes the gateway,
-   readiness, and provider health endpoints, and tears the stack down. Logs are
-   printed when the probe fails.
+   readiness, and provider health endpoints, runs `pnpm test:e2e`, and tears the
+   stack down. Logs are printed when a probe fails.
 
 The workflow requires no repository secrets. It runs on pushes to `main`, pull
 requests, and manual dispatch.
@@ -577,11 +591,13 @@ Nginx resolves upstream names through Docker DNS at request time. If a service
 name is wrong or the container is not on the `disastermap` network, the proxy
 cannot resolve it.
 
-### The status page reports the API is unreachable
+### The map reports the API is unreachable
 
-Verify the web container's `INTERNAL_API_URL`. Inside Compose it must be
-`http://api:3001`, not `http://localhost:3001`. For host development the default
-is `http://127.0.0.1:3001`.
+Verify the web container's `INTERNAL_API_URL`. Inside Compose Nginx proxies
+`/api/*` to the API; the Next rewrite uses `INTERNAL_API_URL` for host
+development and direct standalone runs. For Compose it is `http://api:3001`, not
+`http://localhost:3001`. For host development the default is
+`http://127.0.0.1:3001`.
 
 ### Next warns that `next start` does not work with standalone output
 
@@ -604,20 +620,22 @@ the script does.
 
 ## Verification record
 
-The scaffold was verified on 2026-11-30 with the following results.
+The production-readiness pass was verified on 2026-12-01 with the following
+results.
 
 Host tooling:
 
-- Node `24.22.1`, pnpm `10.28.0`, Docker `27.2.0`, Compose `2.29.2`.
+- Node `24.22.1`, pnpm `10.28.0`, Docker `27.2.0`.
 - `pnpm install` completed and produced a lockfile.
-- `pnpm lint` passed with Biome.
+- `pnpm lint` passed with Biome, with the existing CSS warnings.
 - `pnpm typecheck` passed for all code projects.
-- `pnpm test` passed 81 unit tests across config, shared, database, ingest,
-  redis, API, and worker.
-- `pnpm test:integration` passed 22 tests against real PostGIS and Redis,
-  including automatic test database creation, migrations, GiST indexes, spatial
-  queries, idempotent ingestion, cross-provider deduplication, Redis cache
-  hits, ingestion logs, and provider health.
+- `pnpm test` passed 108 unit tests across config, shared, database, ingest,
+  redis, API, worker, and web helpers.
+- `pnpm test:integration` passed 34 tests against real PostGIS and Redis,
+  including automatic test database creation, migrations, geometry and geography
+  GiST indexes, trigram indexes, query plan assertions, spatial queries,
+  idempotent ingestion, cross-provider deduplication, Redis cache hits, ingestion
+  logs, provider health, and the full disaster read API.
 - `pnpm build` produced the Next standalone build and the compiled API, worker,
   and package output.
 
@@ -626,19 +644,27 @@ Runtime:
 - PostgreSQL reported `17.11`; PostGIS reported `3.6` with GEOS and PROJ.
 - API liveness, readiness, and `/api/v1/meta` returned `200` on the host.
 - Worker readiness returned `200` on the host.
-- The standalone Next server returned `200` for `/healthz`, rendered the
-  readiness report, and served its CSS chunk.
+- The standalone Next server returned `200` for `/healthz`, rendered the national
+  map with MapLibre and live tiles, and served its CSS chunks under the
+  production CSP with no console errors.
 - All four Docker images built successfully: api, worker, web, and migrate.
-- `docker compose up -d --wait` reported every long-running service healthy;
-  the one-shot migrate service exited with code 0.
-- Through Nginx: status page `200`, `/api/v1/meta` `200`, `/health/ready` `200`,
-  `/healthz` `200`, `/providers` `200`, and `/nginx-health` `200`.
+- `infra/scripts/wait-for-stack.sh` started every long-running service, detected
+  the migrate service exit code 0, and reported each healthcheck healthy.
+- Through Nginx: map page `200`, `/analytics` `200`, `/api/v1/events` `200`,
+  `/api/v1/meta` `200`, `/health/ready` `200`, `/healthz` `200`, `/providers`
+  `200`, and `/nginx-health` `200`.
+- The E2E suite passed 14 of 14 checks through the gateway, including request ID
+  echo, structured errors, security headers, gzip, and edge cache hits.
 - Nginx configuration passed `nginx -t`.
-- API and worker containers ran as `production`, UID `1000`; TypeScript was
-  absent from the API runtime and `@prisma/client` resolved from the database
-  package.
-- Security headers appeared once and Nginx forwarded a request ID.
-- The PostGIS schema contained five GiST indexes after the Compose migration.
+- API and worker containers ran as `node`, with read-only root filesystems,
+  512 MB memory limits, and 384 MB Node heaps. TypeScript was absent from the API
+  runtime and `@prisma/client` resolved from the database package.
+- Redis reported `maxmemory 256 MB` and `allkeys-lru`.
+- The PostGIS schema contained the original geometry GiST indexes, the geography
+  expression GiST indexes, and the trigram GIN indexes after migration.
+- A custom-format dump of the development database was restored with
+  `pg_restore --exit-on-error` into a scratch database; event, source, and
+  statistic counts matched.
 
 Live ingestion verification:
 

@@ -25,6 +25,7 @@ const logger = createLogger({
 
 const pool = createDatabasePool({
   connectionString: env.DATABASE_URL,
+  statementTimeoutMillis: env.DATABASE_STATEMENT_TIMEOUT_MS,
   applicationName: 'disastermap-ingest',
   onError: (error) => logger.error({ err: error }, 'database pool error'),
 });
@@ -49,13 +50,19 @@ async function runProviders(providerArg: string | undefined): Promise<ProviderRu
     runtimes,
     logger,
     ...(cache ? { cache } : {}),
+    http: {
+      timeoutMs: env.INGEST_HTTP_TIMEOUT_MS,
+      userAgent: env.INGEST_USER_AGENT,
+    },
     retry: {
       attempts: env.INGEST_HTTP_RETRIES,
       baseDelayMs: env.INGEST_HTTP_RETRY_BASE_MS,
     },
     onCacheError: (error) => logger.warn({ err: error }, 'ingestion cache error'),
   });
-  const results = await pipeline.runAll(providers);
+  const results = await pipeline.runAll(providers, {
+    since: new Date(Date.now() - env.INGEST_LOOKBACK_DAYS * 86_400_000),
+  });
 
   process.stdout.write(`${JSON.stringify(results, null, 2)}\n`);
 

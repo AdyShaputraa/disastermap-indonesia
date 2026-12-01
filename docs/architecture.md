@@ -1,13 +1,13 @@
 # Architecture
 
-This document describes the runtime foundation and PostGIS database layer
-established for DisasterMap Indonesia. It covers the service topology, package
-boundaries, request flow, health model, environment validation, spatial schema,
-and the constraints that come with the current scaffold.
+This document describes the runtime foundation, PostGIS database layer, disaster
+read API, and map frontend for DisasterMap Indonesia. It covers the service
+topology, package boundaries, request flow, health model, environment
+validation, spatial schema, and current constraints.
 
 ## Goals and non-goals
 
-Goals of this scaffold:
+Goals of this platform:
 
 - one install command and one lockfile for all JavaScript and TypeScript code;
 - independently deployable web, API, and worker processes;
@@ -15,16 +15,20 @@ Goals of this scaffold:
 - a local stack that is close to the container topology used in CI;
 - fail-fast configuration and machine-readable health endpoints;
 - a PostGIS schema, migrations, GeoJSON serializers, and spatial query services;
+- read API and map frontend for events, analytics, layers, and radius analysis;
 - integration tests that run against real PostGIS;
 - a CI pipeline that proves the stack starts, not only that it compiles.
 
 Non-goals for this stage:
 
-- HTTP endpoints for spatial queries or writes;
-- authoritative seed data or data ingestion pipelines;
-- authentication, authorization, or a public API surface;
-- map rendering or worker job consumers;
-- production hardening such as TLS, secret management, backups, or autoscaling.
+- write endpoints and authentication;
+- risk-zone and administrative-boundary import providers;
+- scheduled ingestion or worker job consumers;
+- built-in TLS, metrics/tracing, and autoscaling.
+
+Production isolation, rate limiting, query timeouts, backups, and restore drills
+are covered in [Operations and deployment](operations.md) and
+[Backup and recovery](backup-recovery.md).
 
 ## Container topology
 
@@ -59,7 +63,7 @@ name.
 | Service    | Responsibility                                             | Runtime              | Container port | Host port |
 | ---------- | ---------------------------------------------------------- | -------------------- | -------------- | --------- |
 | `nginx`    | Browser entry point, routing, gateway headers, request IDs | nginx 1.30           | 80             | 8080      |
-| `web`      | Server-rendered operator status page                       | Next.js 16, React 19 | 3000           | 3000      |
+| `web`      | National map and analytics frontend                        | Next.js 16, React 19 | 3000           | 3000      |
 | `api`      | HTTP API, readiness aggregation, request logging           | Express 5, Node 24   | 3001           | 3001      |
 | `worker`   | Health server and persisted provider health                | Node 24              | 3002           | 3002      |
 | `migrate`  | One-shot Prisma migration runner                           | Node 24, Prisma 7    | none           | none      |
@@ -118,22 +122,23 @@ standalone image.
 - `/prisma` creates a Prisma Client on the shared pg pool.
 - The root entry remains the pool and health-check layer.
 
-The API and worker import only the root entry today. The Prisma runtime is not
-loaded until a process imports `/spatial` or `/prisma`.
+The API imports the root entry, `/prisma`, and `/spatial`. The worker imports the
+root entry and `/prisma` for provider health.
 
 ## Request flow
 
-### Status page through the gateway
+### Map and analytics through the gateway
 
-1. The browser requests `/` from Nginx on port 8080.
-2. Nginx proxies the request to `web:3000`.
-3. The Next server component calls `http://api:3001/health/ready` with a 2.5
-   second timeout.
-4. The API runs three probes in parallel: PostgreSQL, PostGIS, and Redis.
-5. The page renders the resulting report. A failing probe produces `degraded`
-   readiness, not a crashed page.
-6. If the API cannot be reached at all, the page renders an explicit
-   unreachable state with the error message.
+1. The browser requests `/` or `/analytics` from Nginx on port 8080.
+2. Nginx proxies the page request to `web:3000`.
+3. The client components call `/api/v1/events`, `/api/v1/events/filters`,
+   `/api/v1/analytics`, `/api/v1/layers/*`, and `/api/v1/analysis/radius`.
+4. Nginx proxies those requests to `api:3001`; the API validates query strings
+   and runs parameterized PostGIS and Prisma queries.
+5. The browser renders the map, filters, inspector, and analytics from the
+   responses. Loading, empty, and error states are part of the interface.
+6. The web liveness endpoint remains `/healthz`; the API readiness endpoint
+   remains `/health/ready` and is still used by health probes.
 
 ### API through the gateway
 
@@ -302,36 +307,44 @@ one canonical event through the dedup key.
 Redis serves the ingestion response cache. Provider responses are cached by
 method, URL, body, and provider prefix. Redis remains the future job backend.
 
-Redis runs with append-only persistence and a periodic snapshot. There is no
-password or TLS in local Compose. Both Postgres and Redis are published to the
-host for developer convenience. Remove those port mappings before exposing the
-stack outside a development machine.
+Redis is an ephemeral cache with a 256 MB `maxmemory` and an `allkeys-lru`
+policy. Because every entry is regenerable ingestion cache data, eviction and
+loss on restart are safe, so AOF and RDB persistence are disabled. When a queue
+is added, use a separate Redis instance or re-enable persistence with a memory
+limit that leaves room for the AOF rewrite fork. There is no password or TLS in
+local Compose. Both Postgres and Redis are published to the host for developer
+convenience; `compose.prod.yaml` removes those mappings.
 
 ## Security posture
 
 Implemented:
 
-- custom images run as the unprivileged `node` user;
+- custom images run as the unprivileged `node` user; the API and worker use a
+  read-only root filesystem with a writable `/tmp`;
 - the API disables `X-Powered-By` and applies Helmet;
 - CORS is an explicit allowlist and is not needed for the browser-to-gateway
   path because Nginx serves the web app and API on the same origin;
-- Nginx hides upstream duplicates of security headers and sets one canonical
-  set;
-- Nginx hides its version with `server_tokens off`;
-- request IDs are validated before reuse;
-- `.env` is ignored by git and excluded from Docker build contexts.
+- the API and gateway rate limit requests per client, with health probes exempt;
+- database statements have a server-side timeout and the pg pool has a client-side
+  query timeout;
+- the web app emits a production CSP, HSTS, COOP, and Permissions-Policy; Nginx
+  sets one canonical header set at the edge;
+- Nginx hides its version with `server_tokens off`, caches API GETs for a short
+  window, and returns JSON for proxy failures;
+- request IDs are validated before reuse and echoed to the client;
+- `.env` is ignored by git and excluded from Docker build contexts;
+- `compose.prod.yaml` stops publishing database, cache, API, worker, and web ports.
 
 Not implemented:
 
 - TLS termination;
 - authentication or authorization;
-- rate limiting;
 - secret management;
 - network policies beyond the Compose bridge;
 - image scanning or SBOM generation.
 
-The stack is a development foundation. Do not expose the published ports to an
-untrusted network.
+The base stack is a development foundation. Use the production override and a
+TLS-terminating proxy before exposing it to an untrusted network.
 
 ## Image build strategy
 
@@ -367,10 +380,11 @@ cookie headers, passwords, and tokens are redacted.
 
 Request IDs appear in API responses, Nginx access logs, and API logs. The health
 endpoints expose versions, uptime, per-dependency latency, and dependency
-versions.
+versions. Nginx access logs also record the API cache status.
 
-No metrics, tracing, or alerting are included. The health endpoints are ready
-to be wired to an uptime monitor or orchestrator probe.
+No metrics, tracing, or alerting are included. The health endpoints are ready to
+be wired to an uptime monitor or orchestrator probe. See
+[Operations and deployment](operations.md) for suggested signals and thresholds.
 
 ## Design decisions
 
@@ -401,16 +415,14 @@ to be wired to an uptime monitor or orchestrator probe.
 
 ## Next architectural steps
 
-Before adding product-facing features:
-
-1. Wire the spatial query services into versioned API routes with authorization.
-2. Add write services and validation for facilities, administrative areas, and
-   risk zones.
-3. Add a scheduler or queue for periodic provider ingestion, then expose a
+1. Add a scheduler or queue for periodic provider ingestion, then expose a
    provider health view in the operator UI.
-4. Add authentication and a browser-safe session model.
-5. Add queue consumers to the worker, likely BullMQ on the existing Redis
+2. Add authentication and a browser-safe session model before any write endpoint.
+3. Add queue consumers to the worker, likely BullMQ on the existing Redis
    connection, with separate queue names per job family.
-6. Add structured health and metrics coverage for queue lag, ingestion lag, and
-   worker throughput.
+4. Add metrics and tracing for request latency, cache hit ratio, queue lag,
+   ingestion lag, and worker throughput.
+5. Add WAL archiving or a managed PostgreSQL service for a five-minute RPO.
+6. Move the national map to viewport-bbox requests or server-side cluster
+   aggregation when the event table exceeds roughly 50k rows.
 7. Add TLS and secret management before any non-local deployment.

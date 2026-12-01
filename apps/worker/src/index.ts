@@ -25,6 +25,7 @@ const pool = createDatabasePool({
   connectionString: env.DATABASE_URL,
   max: env.DATABASE_POOL_MAX,
   connectionTimeoutMillis: env.DATABASE_CONNECTION_TIMEOUT_MS,
+  statementTimeoutMillis: env.DATABASE_STATEMENT_TIMEOUT_MS,
   applicationName: SERVICE_NAMES.worker,
   onError: (error) => logger.error({ err: error }, 'database pool error'),
 });

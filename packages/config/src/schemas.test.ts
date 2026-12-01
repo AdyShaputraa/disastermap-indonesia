@@ -23,6 +23,11 @@ describe('parseEnv', () => {
       'http://127.0.0.1:8080',
     ]);
     expect(env.DATABASE_POOL_MAX).toBe(10);
+    expect(env.DATABASE_STATEMENT_TIMEOUT_MS).toBe(15_000);
+    expect(env.API_RATE_LIMIT_ENABLED).toBe(true);
+    expect(env.API_RATE_LIMIT_WINDOW_MS).toBe(60_000);
+    expect(env.API_RATE_LIMIT_MAX).toBe(300);
+    expect(env.API_CACHE_MAX_AGE_SECONDS).toBe(15);
     expect(env.REDIS_KEY_PREFIX).toBe('disastermap');
   });
 
@@ -32,14 +37,30 @@ describe('parseEnv', () => {
       REDIS_URL: redisUrl,
       PORT: '4100',
       DATABASE_POOL_MAX: '25',
+      DATABASE_STATEMENT_TIMEOUT_MS: '25000',
       TRUST_PROXY: 'false',
+      API_RATE_LIMIT_ENABLED: 'false',
+      API_RATE_LIMIT_MAX: '50',
       CORS_ORIGINS: ' https://disastermap.id , https://admin.disastermap.id ',
     });
 
     expect(env.PORT).toBe(4100);
     expect(env.DATABASE_POOL_MAX).toBe(25);
+    expect(env.DATABASE_STATEMENT_TIMEOUT_MS).toBe(25_000);
+    expect(env.API_RATE_LIMIT_ENABLED).toBe(false);
+    expect(env.API_RATE_LIMIT_MAX).toBe(50);
     expect(env.TRUST_PROXY).toBe(false);
     expect(env.CORS_ORIGINS).toEqual(['https://disastermap.id', 'https://admin.disastermap.id']);
+  });
+
+  it('accepts a numeric proxy hop count', () => {
+    const env = parseEnv(apiEnvSchema, {
+      DATABASE_URL: databaseUrl,
+      REDIS_URL: redisUrl,
+      TRUST_PROXY: '2',
+    });
+
+    expect(env.TRUST_PROXY).toBe(2);
   });
 
   it('reports every invalid variable in one error', () => {

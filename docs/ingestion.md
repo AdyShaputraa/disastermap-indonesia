@@ -53,18 +53,29 @@ Redis cache -> retry/backoff -> rate limiter -> fetch
 - `Retry-After` is honoured in seconds or as an HTTP date.
 - Network errors are retried up to the configured attempt count.
 - The rate limiter is per provider and applies before every attempt.
-- Provider requests use a descriptive User-Agent.
+- Provider requests use `INGEST_USER_AGENT` as a descriptive User-Agent.
+- `INGEST_HTTP_TIMEOUT_MS` is applied to every request, including retries.
+- A cache or Redis outage is logged and degraded to a direct fetch; it does not
+  abort the run.
+- Provider health is updated with a single atomic upsert, so concurrent runs do
+  not lose consecutive-failure counts.
 
 Defaults:
 
-| Setting         | Default    |
-| --------------- | ---------- |
-| Attempts        | 3          |
-| Base delay      | 500 ms     |
-| Maximum delay   | 10 s       |
-| Jitter          | 20 percent |
-| Request timeout | 30 s       |
-| Cache enabled   | true       |
+| Setting         | Default    | Environment variable        |
+| --------------- | ---------- | --------------------------- |
+| Attempts        | 3          | `INGEST_HTTP_RETRIES`       |
+| Base delay      | 500 ms     | `INGEST_HTTP_RETRY_BASE_MS` |
+| Maximum delay   | 10 s       | code default                |
+| Jitter          | 20 percent | code default                |
+| Request timeout | 30 s       | `INGEST_HTTP_TIMEOUT_MS`    |
+| Cache enabled   | true       | `INGEST_CACHE_ENABLED`      |
+| Cache TTL       | 300 s      | `INGEST_CACHE_TTL_SECONDS`  |
+
+In production, run ingestion from a scheduler with overlap protection. The
+pipeline processes providers sequentially and upserts are idempotent, but two
+concurrent runs duplicate provider traffic and health updates. A simple lock is a
+`flock` around the CLI or a scheduler that allows only one active job.
 
 ## Idempotency and deduplication
 
@@ -143,6 +154,8 @@ has a GiST index when a region centroid is available.
 - Default source: `VIIRS_NOAA20_NRT`.
 - Default bounding box: `95,-11,141,6`.
 - Parses the documented CSV columns.
+- Requests a one-day window. The adapter supports up to five days per request,
+  but the default keeps payload size and duplicate volume bounded.
 - Cache TTL: 300 seconds.
 - Without a key, the provider is reported as unconfigured and no request is
   made.
@@ -150,8 +163,8 @@ has a GiST index when a region centroid is available.
 ### USGS
 
 - FDSN GeoJSON query for the Indonesia bounding box.
-- Default minimum magnitude: 4.5.
-- Default lookback: 24 hours.
+- Default minimum magnitude: 4.5, configurable with `USGS_MIN_MAGNITUDE`.
+- Lookback window: `INGEST_LOOKBACK_DAYS` (default 30 days).
 - Ignores non-earthquake event types.
 - Cache TTL: 300 seconds.
 
@@ -225,9 +238,11 @@ See `.env.example` for the full set. Important variables:
 | `OSM_BBOX`                  | Overpass bounding box          |
 | `INGEST_CACHE_ENABLED`      | Enables Redis response caching |
 | `INGEST_CACHE_TTL_SECONDS`  | Default cache TTL              |
+| `INGEST_LOOKBACK_DAYS`      | Event provider lookback window |
 | `INGEST_HTTP_RETRIES`       | Retry attempt count            |
 | `INGEST_HTTP_RETRY_BASE_MS` | Backoff base delay             |
 | `INGEST_HTTP_TIMEOUT_MS`    | Request timeout                |
+| `USGS_MIN_MAGNITUDE`        | USGS minimum magnitude         |
 
 ## Tests
 
@@ -251,7 +266,8 @@ A manual live verification on 2026-11-30 produced:
 - BMKG: 16 events on first run, 16 updated on the second run;
 - BNPB CKAN: 570 statistics on first run, 570 updated on the second run;
 - GDACS: 6 Indonesia events on first run, 6 updated on the second run;
-- USGS: 0 events in the configured 24-hour window;
+- USGS: 115 events in a 30-day window at minimum magnitude 4.0 on the local
+  verification run;
 - NASA FIRMS and OpenStreetMap: skipped as unconfigured.
 
 ## Not implemented

@@ -80,12 +80,14 @@ const RUN_STATUS_DB: Record<RunStatus, DbIngestionStatus> = {
   skipped: 'SKIPPED',
 };
 
-const HEALTH_STATUS_DB: Record<HealthStatus, DbProviderHealthStatus> = {
-  healthy: 'HEALTHY',
-  degraded: 'DEGRADED',
-  unhealthy: 'UNHEALTHY',
-  unconfigured: 'UNCONFIGURED',
-  unknown: 'UNKNOWN',
+// Raw SQL uses the lowercase enum labels from schema.prisma, not the Prisma
+// Client names.
+const HEALTH_STATUS_SQL: Record<HealthStatus, string> = {
+  healthy: 'healthy',
+  degraded: 'degraded',
+  unhealthy: 'unhealthy',
+  unconfigured: 'unconfigured',
+  unknown: 'unknown',
 };
 
 const PROVIDER_FROM_DB: Record<DbSourceProvider, ProviderId> = {
@@ -291,40 +293,40 @@ export class IngestionRepository {
     latencyMs: number;
     errorMessage?: string;
   }): Promise<void> {
-    const provider = PROVIDER_DB[input.provider];
-    const existing = await this.prisma.providerHealth.findUnique({
-      where: { provider },
-    });
+    const provider = PROVIDER_SQL[input.provider];
     const now = new Date();
-    const isFailure = input.status === 'unhealthy';
-    const isDegraded = input.status === 'degraded';
-    const consecutiveFailures =
-      input.status === 'healthy' || input.status === 'unconfigured'
-        ? 0
-        : (existing?.consecutiveFailures ?? 0) + 1;
+    const isFailure = input.status === 'unhealthy' || input.status === 'degraded';
+    const resetsFailures = input.status === 'healthy' || input.status === 'unconfigured';
 
-    await this.prisma.providerHealth.upsert({
-      where: { provider },
-      create: {
-        provider,
-        status: HEALTH_STATUS_DB[input.status],
-        checkedAt: now,
-        lastSuccessAt: input.status === 'healthy' ? now : null,
-        lastFailureAt: isFailure || isDegraded ? now : null,
-        lastError: input.errorMessage ?? null,
-        consecutiveFailures,
-        latencyMs: input.latencyMs,
-      },
-      update: {
-        status: HEALTH_STATUS_DB[input.status],
-        checkedAt: now,
-        ...(input.status === 'healthy' ? { lastSuccessAt: now } : {}),
-        ...(isFailure || isDegraded ? { lastFailureAt: now } : {}),
-        lastError: input.errorMessage ?? null,
-        consecutiveFailures,
-        latencyMs: input.latencyMs,
-      },
-    });
+    // Single-statement upsert so two concurrent provider runs cannot lose
+    // consecutive-failure increments through a read-then-write cycle.
+    await this.prisma.$executeRaw(Prisma.sql`
+      INSERT INTO provider_health
+        (provider, status, checked_at, last_success_at, last_failure_at, last_error,
+         consecutive_failures, latency_ms, updated_at)
+      VALUES
+        (${provider}::source_provider,
+         ${HEALTH_STATUS_SQL[input.status]}::provider_health_status,
+         ${now},
+         ${input.status === 'healthy' ? now : null},
+         ${isFailure ? now : null},
+         ${input.errorMessage ?? null},
+         ${resetsFailures ? 0 : 1},
+         ${input.latencyMs},
+         ${now})
+      ON CONFLICT (provider) DO UPDATE SET
+        status = EXCLUDED.status,
+        checked_at = EXCLUDED.checked_at,
+        last_success_at = COALESCE(EXCLUDED.last_success_at, provider_health.last_success_at),
+        last_failure_at = COALESCE(EXCLUDED.last_failure_at, provider_health.last_failure_at),
+        last_error = EXCLUDED.last_error,
+        consecutive_failures = CASE
+          WHEN EXCLUDED.status IN ('healthy', 'unconfigured') THEN 0
+          ELSE provider_health.consecutive_failures + 1
+        END,
+        latency_ms = EXCLUDED.latency_ms,
+        updated_at = EXCLUDED.updated_at
+    `);
   }
 
   async listHealth(): Promise<ProviderHealthView[]> {
