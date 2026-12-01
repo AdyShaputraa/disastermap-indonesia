@@ -345,4 +345,5 @@ The operational runbooks are:
 - [Troubleshooting](docs/troubleshooting.md)
 - [Testing](docs/testing.md)
 - [Production readiness](docs/production-readiness.md)
+- [Production-grade roadmap](docs/production-grade-plan.md)
 - [Delivery gate report](docs/delivery-gate.md)

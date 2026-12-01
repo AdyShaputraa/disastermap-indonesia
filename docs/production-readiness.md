@@ -126,3 +126,6 @@ a partial index or a provider summary table at multi-million-row scale.
    five-minute RPO is required.
 10. **A09.** Log aggregation and alert delivery need platform work outside this
     repository before the logging category can be called fully assessed.
+
+The execution plan for these items, including phase gates and estimates, is in
+[Production-grade roadmap](production-grade-plan.md).
